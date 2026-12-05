@@ -52,10 +52,16 @@ fn git_candidates() -> Vec<String> {
     list
 }
 
+static GIT_CACHE: std::sync::Mutex<Option<String>> = std::sync::Mutex::new(None);
+
+/// 丢弃缓存的 git 路径，下次调用重新探测
+fn forget_git() {
+    if let Ok(mut guard) = GIT_CACHE.lock() { *guard = None; }
+}
+
 /// 解析可用的 git：缓存命中的路径每次都会复验，失效时重新解析（自愈）。
 fn git_program() -> String {
-    static CACHE: std::sync::Mutex<Option<String>> = std::sync::Mutex::new(None);
-    if let Ok(guard) = CACHE.lock() {
+    if let Ok(guard) = GIT_CACHE.lock() {
         if let Some(p) = guard.as_ref() {
             if probe_git(p) { return p.clone(); }
         }
@@ -64,13 +70,12 @@ fn git_program() -> String {
     for c in git_candidates() {
         if probe_git(&c) { found = c; break; }
     }
-    if let Ok(mut guard) = CACHE.lock() { *guard = Some(found.clone()); }
+    if let Ok(mut guard) = GIT_CACHE.lock() { *guard = Some(found.clone()); }
     found
 }
 
-pub(crate) fn run_git(dir: Option<&Path>, args: &[&str]) -> Result<String> {
-    let program = git_program();
-    let mut cmd = Command::new(&program);
+fn spawn_git(program: &str, dir: Option<&Path>, args: &[&str]) -> Result<std::process::Output> {
+    let mut cmd = Command::new(program);
     if let Some(d) = dir { cmd.current_dir(d); }
     cmd.args(args);
     #[cfg(target_os = "windows")]
@@ -79,8 +84,10 @@ pub(crate) fn run_git(dir: Option<&Path>, args: &[&str]) -> Result<String> {
         const CREATE_NO_WINDOW: u32 = 0x0800_0000;
         cmd.creation_flags(CREATE_NO_WINDOW);
     }
-    let out = cmd.output().map_err(|e| anyhow!("无法执行 git：{}", e))?;
-    // 诊断开关：CRAB_GIT_LOG=<文件路径> 时记录每次 git 调用，便于排查同步问题
+    cmd.output().map_err(|e| anyhow!("无法执行 git：{}", e))
+}
+
+fn log_git(dir: Option<&Path>, program: &str, args: &[&str], out: &std::process::Output) {
     if let Ok(log_path) = std::env::var("CRAB_GIT_LOG") {
         if !log_path.trim().is_empty() {
             use std::io::Write;
@@ -99,11 +106,30 @@ pub(crate) fn run_git(dir: Option<&Path>, args: &[&str]) -> Result<String> {
             }
         }
     }
+}
+
+pub(crate) fn run_git(dir: Option<&Path>, args: &[&str]) -> Result<String> {
+    let mut program = git_program();
+    let mut out = spawn_git(&program, dir, args)?;
+    log_git(dir, &program, args, &out);
+    // 极端情况下（PATH 里是残破的 git 包装器）进程会静默失败，换一个 git 再试一次
+    if !out.status.success()
+        && out.stdout.is_empty()
+        && out.stderr.is_empty()
+    {
+        forget_git();
+        let retry_program = git_program();
+        if retry_program != program {
+            program = retry_program;
+            out = spawn_git(&program, dir, args)?;
+            log_git(dir, &program, args, &out);
+        }
+    }
     if !out.status.success() {
         let err = String::from_utf8_lossy(&out.stderr).trim().to_string();
         let detail = if err.is_empty() {
-            let so = String::from_utf8_lossy(&out.stdout).trim().to_string();
-            format!("退出码 {:?} {}", out.status.code(), so)
+            let code = out.status.code().map(|c| c.to_string()).unwrap_or_else(|| "未知".into());
+            format!("退出码 {}（{} 无输出）", code, program)
         } else {
             err
         };

@@ -65,6 +65,38 @@ npx tauri icon .tmp/crab-icon.png
 
 > 同步目录由程序管理，请不要手动编辑。HTTPS 建议配合 Git 凭证管理器，SSH 建议配置 SSH key。
 
+## 分支约定
+
+| 分支 | 用途 |
+| --- | --- |
+| `main` | 源代码 |
+| `release` | 安装包与 `latest.json` 升级清单，由 `scripts/release.mjs` 维护 |
+| `crab` | 真实同步联调用的笔记仓库分支 |
+
+## 发布与应用内升级
+
+发布安装包到 `release` 分支：
+
+```bash
+node scripts/release.mjs --notes "本次更新说明"   # 构建 + 上传
+node scripts/release.mjs --skip-build             # 只上传已构建产物
+```
+
+脚本会读取 `src-tauri/tauri.conf.json` 的版本号，把 `src-tauri/target/release/bundle/` 下的
+`*-setup.exe` / `*.msi` / `*.dmg` 复制到 `release` 分支，并生成：
+
+```json
+{
+  "version": "0.2.0",
+  "notes": "本次更新说明",
+  "assets": { "windows": { "file": "Crab_0.2.0_x64-setup.exe", "size": 12345678 } }
+}
+```
+
+客户端在「设置 → 版本与更新」里点「检查更新」时，会用同一套 git 通道拉取 `release` 分支，
+读取 `latest.json` 比较版本号；发现新版本即可直接下载并启动安装程序（安装前请保存工作）。
+升级不走第三方服务器，只要仓库能访问就能升级。
+
 ## 快捷键
 
 | 快捷键 | 功能 |
