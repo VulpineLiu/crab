@@ -1,0 +1,94 @@
+# Crab
+
+一款手绘纸感的 Markdown 笔记软件。底层 Rust，前端 React + Looseleaf 样式库，用你自己的 Git 仓库做多端同步。
+
+- 功能规格：[docs/FEATURES.md](docs/FEATURES.md)
+- 技术架构：[docs/ARCHITECTURE.md](docs/ARCHITECTURE.md)
+
+## 界面预览（无需 Rust 环境）
+
+```bash
+npm install
+npm run dev
+```
+
+打开 <http://localhost:5173>。浏览器模式使用 localStorage 模拟后端，方便先看界面与交互。
+
+## 桌面端构建
+
+### 前置依赖
+
+- **通用**：Node.js 20+、Git
+- **Windows**：[Rust toolchain](https://rustup.rs/)（MSVC target）、[VS Build Tools 2022](https://visualstudio.microsoft.com/visual-cpp-build-tools/)（勾选 “Desktop development with C++”）、WebView2 Runtime
+- **macOS**：Rust toolchain、Xcode Command Line Tools（`xcode-select --install`）
+
+```bash
+npm install
+npm run tauri dev      # 开发模式
+npm run tauri build    # 生成安装包
+```
+
+产物位置：
+
+- Windows：`src-tauri/target/release/bundle/msi/`、`.../nsis/`
+- macOS：`src-tauri/target/release/bundle/dmg/`、`.../macos/`
+
+### macOS 构建
+
+Windows 无法交叉编译出可用的 `.app` / `.dmg`。在 Mac 上执行：
+
+```bash
+chmod +x scripts/build-macos.sh
+./scripts/build-macos.sh
+```
+
+或推送 `v*` 标签 / 手动触发 `.github/workflows/build.yml`，由 GitHub Actions 在 macOS 上产出 Intel + Apple Silicon 通用包。
+
+## 应用图标
+
+图标为原创设计：圆角暖橙底 + 奶白色小螃蟹，视觉语言参考本机 Squid 的扁平圆润风格，但不复制其标识。源文件在 `scripts/icon/crab.svg`，修改后重新生成：
+
+```bash
+"/c/Program Files/Google/Chrome/Application/chrome.exe" --headless --default-background-color=00000000 \
+  --window-size=1024,1024 --screenshot=.tmp/crab-icon.png \
+  "file:///<项目路径>/scripts/icon/index.html"
+npx tauri icon .tmp/crab-icon.png
+```
+
+## Git 同步设置
+
+1. 新建一个空仓库（GitHub / GitLab / 自建 Git / 本地裸仓库均可）。
+2. 打开 Crab → 设置 → 填写仓库地址与分支（默认 `main`）。
+3. 点击「立即同步」。
+
+工作原理：笔记被导出为带 frontmatter 的 Markdown 文件（`crab_id`、`crab_updated`、`crab_device` 等），提交到你的仓库。同步时先拉取远端、按时间戳合并，再把本地权威库重新生成文件并提交。双方同时修改时保留冲突副本，不丢数据。
+
+> 同步目录由程序管理，请不要手动编辑。HTTPS 建议配合 Git 凭证管理器，SSH 建议配置 SSH key。
+
+## 快捷键
+
+| 快捷键 | 功能 |
+| --- | --- |
+| `⌘/Ctrl + N` | 新建笔记 |
+| `⌘/Ctrl + F` | 搜索 |
+| `⌘/Ctrl + S` | 立即同步 |
+
+## 项目结构
+
+```
+src/                      React 前端
+  components/             三栏界面组件
+  lib/api.ts              Tauri 命令封装 + 浏览器预览 mock
+  styles/                 Looseleaf 官方主题与字体（MIT）
+src-tauri/                Rust 核心
+  src/db.rs               SQLite 存储
+  src/sync.rs             Git 同步引擎
+  src/markdown.rs         Markdown 解析与 frontmatter
+  src/commands.rs         IPC 命令
+docs/                     功能规格与架构说明
+scripts/                  Looseleaf 组件同步脚本、图标生成脚本
+```
+
+## 许可
+
+Looseleaf 的组件、插画与 Kevin Sans 字体为 MIT 许可（来自 [kevintngo/looseleaf](https://github.com/kevintngo/looseleaf)）。

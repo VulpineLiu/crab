@@ -1,0 +1,64 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 1024 1024">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="0.35" y2="1">
+      <stop offset="0" stop-color="#EE6A3E"/>
+      <stop offset="1" stop-color="#DE4F27"/>
+    </linearGradient>
+    <linearGradient id="shell" x1="0" y1="0" x2="0.2" y2="1">
+      <stop offset="0" stop-color="#FFF9EC"/>
+      <stop offset="1" stop-color="#F6EBD6"/>
+    </linearGradient>
+
+    <mask id="clawL" maskUnits="userSpaceOnUse" x="0" y="0" width="1024" height="1024">
+      <rect width="1024" height="1024" fill="#000"/>
+      <circle cx="310" cy="522" r="66" fill="#fff"/>
+      <ellipse cx="250" cy="470" rx="58" ry="31" transform="rotate(42 250 470)" fill="#fff"/>
+      <ellipse cx="244" cy="576" rx="56" ry="29" transform="rotate(-10 244 576)" fill="#fff"/>
+      <circle cx="212" cy="522" r="46" fill="#000"/>
+    </mask>
+
+    <mask id="clawR" maskUnits="userSpaceOnUse" x="0" y="0" width="1024" height="1024">
+      <rect width="1024" height="1024" fill="#000"/>
+      <circle cx="714" cy="522" r="66" fill="#fff"/>
+      <ellipse cx="774" cy="470" rx="58" ry="31" transform="rotate(-42 774 470)" fill="#fff"/>
+      <ellipse cx="780" cy="576" rx="56" ry="29" transform="rotate(10 780 576)" fill="#fff"/>
+      <circle cx="812" cy="522" r="46" fill="#000"/>
+    </mask>
+  </defs>
+
+  <rect x="36" y="36" width="952" height="952" rx="226" fill="url(#bg)"/>
+
+  <!-- 向外折的短蟹腿 -->
+  <g stroke="url(#shell)" stroke-width="44" stroke-linecap="round" stroke-linejoin="round" fill="none">
+    <path d="M 356 648 L 296 700 L 278 754"/>
+    <path d="M 404 686 L 366 738 L 358 790"/>
+    <path d="M 452 708 L 432 758 L 438 806"/>
+    <path d="M 668 648 L 728 700 L 746 754"/>
+    <path d="M 620 686 L 658 738 L 666 790"/>
+    <path d="M 572 708 L 592 758 L 586 806"/>
+  </g>
+
+  <!-- 短臂 -->
+  <g stroke="url(#shell)" stroke-width="50" stroke-linecap="round" fill="none">
+    <path d="M 392 542 L 356 528"/>
+    <path d="M 632 542 L 668 528"/>
+  </g>
+
+  <!-- 两侧大蟹钳 -->
+  <rect x="150" y="410" width="250" height="240" fill="url(#shell)" mask="url(#clawL)"/>
+  <rect x="624" y="410" width="250" height="240" fill="url(#shell)" mask="url(#clawR)"/>
+
+  <!-- 宽扁的蟹壳 -->
+  <ellipse cx="512" cy="548" rx="236" ry="166" fill="url(#shell)"/>
+
+  <!-- 眼睛 -->
+  <circle cx="452" cy="516" r="21" fill="#DE4F27"/>
+  <circle cx="572" cy="516" r="21" fill="#DE4F27"/>
+
+  <!-- 微笑 -->
+  <path d="M 470 580 Q 512 618 554 580" fill="none" stroke="#DE4F27" stroke-width="16" stroke-linecap="round"/>
+
+  <!-- 腮红 -->
+  <ellipse cx="402" cy="572" rx="23" ry="13" fill="#F3B79E" opacity="0.7"/>
+  <ellipse cx="622" cy="572" rx="23" ry="13" fill="#F3B79E" opacity="0.7"/>
+</svg>

@@ -1,0 +1,308 @@
+import { invoke as tauriInvoke } from '@tauri-apps/api/core'
+
+export interface Note {
+  id: string
+  title: string
+  content: string
+  tags: string[]
+  pinned: boolean
+  archived: boolean
+  trashed: boolean
+  created_at: string
+  updated_at: string
+  device_id: string
+  word_count: number
+}
+
+export interface Tag {
+  name: string
+  icon: string
+  pinned: boolean
+  color: string
+}
+
+export interface Heading {
+  level: number
+  text: string
+  line: number
+}
+
+export interface SyncStatus {
+  configured: boolean
+  repo: string
+  last_sync: string | null
+  pending: number
+  error: string | null
+  running: boolean
+}
+
+export interface UpdateInfo {
+  current: string
+  latest: string
+  notes: string
+  asset: string
+  size: number
+  has_update: boolean
+}
+
+export interface Settings {
+  theme: 'paper' | 'sepia' | 'ink'
+  density: 'comfortable' | 'calm' | 'compact'
+  auto_sync: boolean
+  sync_interval: number
+  repo_url: string
+  branch: string
+}
+
+export type NoteFilter =
+  | { kind: 'notes' | 'pinned' | 'archived' | 'trash' }
+  | { kind: 'tag'; tag: string }
+
+export const isTauri = '__TAURI_INTERNALS__' in window
+
+/* ------------------------------------------------------------------ */
+/* 浏览器预览用本地 mock（无 Rust 工具链时验收 UI）                       */
+/* ------------------------------------------------------------------ */
+
+const KEY = 'crab-preview-v1'
+const now = () => new Date().toISOString()
+const uid = () => Math.random().toString(36).slice(2, 10) + Date.now().toString(36).slice(-4)
+
+export function extractTags(content: string): string[] {
+  const found = new Set<string>()
+  const re = /(?:^|\s)#([\p{L}\p{N}_/\-]+)/gu
+  let m: RegExpExecArray | null
+  while ((m = re.exec(content))) found.add(m[1])
+  return [...found]
+}
+
+function wordCount(text: string) {
+  return (text.match(/[\p{L}\p{N}]+/gu) || []).length
+}
+
+function titleOf(content: string) {
+  const line = content.split('\n').find((l) => /^#\s+/.test(l))
+  return line ? line.replace(/^#\s+/, '').trim() : content.split('\n').find((l) => l.trim())?.trim().slice(0, 40) || '无标题笔记'
+}
+
+function seedNotes(): Note[] {
+  const samples: Array<[string, string[], boolean?]> = [
+    ['# 欢迎使用 Crab\n\nCrab 是一款**手绘纸感**的 Markdown 笔记软件，底层由 Rust 驱动，通过你自己的 Git 仓库完成多端同步。\n\n## 开始之前\n\n- [x] 创建你的第一篇笔记\n- [ ] 在设置中链接 Git 仓库\n- [ ] 试试 `#标签` 的力量\n\n> 你的笔记只属于你。\n', ['指南'], true],
+    ['# 本周计划\n\n## 周一\n\n- 完成 Crab 编辑器原型\n- 整理标签结构\n\n## 周三\n\n- Git 同步冲突策略 review\n- 导出格式确认\n\n| 事项 | 状态 | 负责人 |\n| --- | --- | --- |\n| 同步引擎 | 进行中 | 我 |\n| UI 主题 | 完成 | 我 |\n', ['工作', '计划']],
+    ['# 阅读摘录：Rust 的所有权\n\n所有权是 Rust 最独特的特性。它让 Rust 无需垃圾回收也能保证内存安全。\n\n```rust\nfn main() {\n    let s = String::from("hello");\n    takes_ownership(s);\n}\n```\n\n三条规则：\n\n1. 一个值只能有一个所有者\n2. 同一时刻只能有一个可变引用\n3. 引用必须总是有效\n', ['阅读', '技术/Rust']],
+    ['# 产品灵感\n\n把每一篇笔记当作一张**纸**，标签是贴在纸角的彩色贴纸。\n\n- 纸张质感\n- 手绘线条\n- 墨水印记\n\n![纸感](https://placehold.co/600x160/f8f5ee/2a2420?text=Paper+Texture)\n', ['灵感', '设计']],
+    ['# 会议纪要 · 12 月\n\n## 议题\n\n1. 多端同步方案\n2. Markdown 兼容性\n3. 移动端排期\n\n## 结论\n\n采用 Git 仓库作为中转，桌面端先行，移动端复用 Rust core。\n', ['工作', '会议']],
+    ['# 旅行清单\n\n- [x] 护照与证件\n- [x] 充电器\n- [ ] 相机\n- [ ] 雨伞\n\n> 出发前记得看天气。\n', ['生活', '旅行']],
+  ]
+  return samples.map(([content, tags, pinned], i) => ({
+    id: uid(),
+    title: titleOf(content),
+    content,
+    tags,
+    pinned: !!pinned,
+    archived: false,
+    trashed: false,
+    created_at: new Date(Date.now() - (i + 1) * 86400000).toISOString(),
+    updated_at: new Date(Date.now() - i * 3600000).toISOString(),
+    device_id: 'PREVIEW',
+    word_count: wordCount(content),
+  }))
+}
+
+const defaultSettings: Settings = {
+  theme: 'paper',
+  density: 'comfortable',
+  auto_sync: false,
+  sync_interval: 15,
+  repo_url: '',
+  branch: 'main',
+}
+
+interface MockStore {
+  notes: Note[]
+  tags: Tag[]
+  settings: Settings
+  sync: SyncStatus
+}
+
+function load(): MockStore {
+  try {
+    const raw = localStorage.getItem(KEY)
+    if (raw) return JSON.parse(raw) as MockStore
+  } catch { /* ignore */ }
+  const store: MockStore = {
+    notes: seedNotes(),
+    tags: [
+      { name: '指南', icon: '★', pinned: true, color: '#df6b3c' },
+      { name: '工作', icon: '▣', pinned: true, color: '#2c4f9e' },
+      { name: '阅读', icon: '◈', pinned: false, color: '#3b7a4b' },
+      { name: '灵感', icon: '✦', pinned: false, color: '#8f6fd6' },
+      { name: '生活', icon: '◇', pinned: false, color: '#c2412d' },
+      { name: '设计', icon: '△', pinned: false, color: '#a87f0c' },
+    ],
+    settings: defaultSettings,
+    sync: { configured: false, repo: '', last_sync: null, pending: 0, error: null, running: false },
+  }
+  save(store)
+  return store
+}
+
+let store: MockStore | null = null
+function db(): MockStore {
+  if (!store) store = load()
+  return store
+}
+function save(s: MockStore = db()) {
+  localStorage.setItem(KEY, JSON.stringify(s))
+}
+
+function matches(note: Note, filter: NoteFilter) {
+  if (filter.kind === 'trash') return note.trashed
+  if (note.trashed) return false
+  if (filter.kind === 'pinned') return note.pinned && !note.archived
+  if (filter.kind === 'archived') return note.archived
+  if (filter.kind === 'tag') return !note.archived && note.tags.includes(filter.tag)
+  return !note.archived
+}
+
+function mockInvoke(cmd: string, args: any = {}): Promise<any> {
+  const s = db()
+  const result = (() => {
+    switch (cmd) {
+      case 'list_notes': {
+        const filter = args.filter as NoteFilter
+        return s.notes
+          .filter((n) => matches(n, filter))
+          .sort((a, b) => Number(b.pinned) - Number(a.pinned) || b.updated_at.localeCompare(a.updated_at))
+      }
+      case 'get_note': return s.notes.find((n) => n.id === args.id) ?? null
+      case 'create_note': {
+        const t = now()
+        const n: Note = { id: uid(), title: '无标题笔记', content: '', tags: [], pinned: false, archived: false, trashed: false, created_at: t, updated_at: t, device_id: 'PREVIEW', word_count: 0 }
+        s.notes.unshift(n); save(); return n
+      }
+      case 'update_note': {
+        const n = s.notes.find((x) => x.id === args.id)
+        if (!n) return null
+        Object.assign(n, args.patch, { updated_at: now(), word_count: wordCount(args.patch.content ?? n.content), tags: extractTags(args.patch.content ?? n.content) })
+        n.title = titleOf(n.content)
+        save(); return n
+      }
+      case 'delete_note': {
+        const n = s.notes.find((x) => x.id === args.id); if (n) n.trashed = true
+        save(); return true
+      }
+      case 'restore_note': {
+        const n = s.notes.find((x) => x.id === args.id); if (n) n.trashed = false
+        save(); return true
+      }
+      case 'purge_note': { s.notes = s.notes.filter((x) => x.id !== args.id); save(); return true }
+      case 'toggle_pin': {
+        const n = s.notes.find((x) => x.id === args.id); if (n) n.pinned = !n.pinned
+        save(); return n ?? null
+      }
+      case 'toggle_archive': {
+        const n = s.notes.find((x) => x.id === args.id); if (n) n.archived = !n.archived
+        save(); return n ?? null
+      }
+      case 'list_tags': return s.tags
+      case 'update_tag': {
+        const t = s.tags.find((x) => x.name === args.name)
+        if (!t) return null
+        if (args.patch.name && args.patch.name !== args.name) {
+          const old = args.name, next = args.patch.name
+          s.notes.forEach((n) => {
+            n.tags = n.tags.map((x) => x === old ? next : x.startsWith(old + '/') ? next + x.slice(old.length) : x)
+            n.content = n.content.replace(new RegExp(`#${old.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}`, 'g'), `#${next}`)
+          })
+          t.name = next
+        }
+        Object.assign(t, args.patch); save(); return t
+      }
+      case 'delete_tag': {
+        s.tags = s.tags.filter((x) => x.name !== args.name)
+        s.notes.forEach((n) => { n.tags = n.tags.filter((x) => x !== args.name) })
+        save(); return true
+      }
+      case 'search_notes': {
+        const q = String(args.query || '').trim().toLowerCase()
+        if (!q) return []
+        return s.notes.filter((n) => !n.trashed && (
+          n.title.toLowerCase().includes(q) || n.content.toLowerCase().includes(q) || n.tags.some((t) => t.toLowerCase().includes(q))
+        )).sort((a, b) => b.updated_at.localeCompare(a.updated_at))
+      }
+      case 'get_outline': {
+        const n = s.notes.find((x) => x.id === args.id)
+        if (!n) return []
+        return n.content.split('\n').map((line, i) => {
+          const m = /^(#{1,6})\s+(.+)$/.exec(line)
+          return m ? { level: m[1].length, text: m[2].trim(), line: i } : null
+        }).filter(Boolean)
+      }
+      case 'export_note': {
+        const n = s.notes.find((x) => x.id === args.id)
+        if (!n) return false
+        const fmt = args.format || 'md'
+        const body = fmt === 'md' ? n.content : fmt === 'txt' ? n.content.replace(/[#*`>]/g, '') : `<h1>${n.title}</h1><pre>${n.content}</pre>`
+        const blob = new Blob([body], { type: 'text/plain;charset=utf-8' })
+        const a = document.createElement('a')
+        a.href = URL.createObjectURL(blob); a.download = `${n.title || 'note'}.${fmt}`; a.click()
+        URL.revokeObjectURL(a.href)
+        return true
+      }
+      case 'get_settings': return s.settings
+      case 'update_settings': { Object.assign(s.settings, args.patch); save(); return s.settings }
+      case 'sync_status': return s.sync
+      case 'configure_sync': {
+        Object.assign(s.sync, { configured: !!args.config.repo_url, repo: args.config.repo_url, error: null })
+        Object.assign(s.settings, { repo_url: args.config.repo_url, branch: args.config.branch || 'main' })
+        save(); return s.sync
+      }
+      case 'sync_now': {
+        s.sync.running = true; save()
+        return new Promise((resolve) => setTimeout(() => {
+          const x = db(); x.sync.running = false; x.sync.last_sync = now(); x.sync.pending = 0; x.sync.error = null; save(x)
+          resolve(x.sync)
+        }, 700))
+      }
+      case 'open_attachment': return true
+      case 'app_version': return '0.1.0'
+      case 'check_update':
+        return { current: '0.1.0', latest: '0.1.0', notes: '', asset: '', size: 0, has_update: false }
+      case 'install_update': return ''
+      default: throw new Error(`未知命令: ${cmd}`)
+    }
+  })()
+  return Promise.resolve(result)
+}
+
+export async function api<T = any>(cmd: string, args?: Record<string, unknown>): Promise<T> {
+  if (isTauri) return tauriInvoke<T>(cmd, args)
+  return mockInvoke(cmd, args) as Promise<T>
+}
+
+export const commands = {
+  listNotes: (filter: NoteFilter) => api<Note[]>('list_notes', { filter }),
+  getNote: (id: string) => api<Note | null>('get_note', { id }),
+  createNote: () => api<Note>('create_note'),
+  updateNote: (id: string, patch: Partial<Note>) => api<Note>('update_note', { id, patch }),
+  deleteNote: (id: string) => api('delete_note', { id }),
+  restoreNote: (id: string) => api('restore_note', { id }),
+  purgeNote: (id: string) => api('purge_note', { id }),
+  togglePin: (id: string) => api<Note>('toggle_pin', { id }),
+  toggleArchive: (id: string) => api<Note>('toggle_archive', { id }),
+  listTags: () => api<Tag[]>('list_tags'),
+  updateTag: (name: string, patch: Partial<Tag>) => api<Tag>('update_tag', { name, patch }),
+  deleteTag: (name: string) => api('delete_tag', { name }),
+  searchNotes: (query: string) => api<Note[]>('search_notes', { query }),
+  getOutline: (id: string) => api<Heading[]>('get_outline', { id }),
+  exportNote: (id: string, format: string) => api('export_note', { id, format }),
+  getSettings: () => api<Settings>('get_settings'),
+  updateSettings: (patch: Partial<Settings>) => api<Settings>('update_settings', { patch }),
+  syncStatus: () => api<SyncStatus>('sync_status'),
+  configureSync: (config: { repo_url: string; branch: string }) => api<SyncStatus>('configure_sync', { config }),
+  syncNow: () => api<SyncStatus>('sync_now'),
+  appVersion: () => api<string>('app_version'),
+  checkUpdate: () => api<UpdateInfo>('check_update'),
+  installUpdate: (asset: string) => api<string>('install_update', { asset }),
+}

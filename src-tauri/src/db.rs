@@ -1,0 +1,371 @@
+use crate::markdown::{extract_tags, title_of, word_count};
+use crate::models::{Frontmatter, Note, NoteFilter, Settings, Tag};
+use anyhow::{anyhow, Result};
+use chrono::Utc;
+use rusqlite::{params, Connection};
+use serde::Deserialize;
+use std::sync::Mutex;
+use uuid::Uuid;
+
+pub struct Db(pub Mutex<Connection>);
+
+#[derive(Debug, Deserialize, Default)]
+struct NotePatch {
+    title: Option<String>,
+    content: Option<String>,
+    tags: Option<Vec<String>>,
+    pinned: Option<bool>,
+    archived: Option<bool>,
+    trashed: Option<bool>,
+}
+
+#[derive(Debug, Deserialize, Default)]
+struct TagPatch {
+    name: Option<String>,
+    icon: Option<String>,
+    pinned: Option<bool>,
+    color: Option<String>,
+}
+
+impl Db {
+    pub fn open(path: &std::path::Path) -> Result<Self> {
+        if let Some(parent) = path.parent() { std::fs::create_dir_all(parent)?; }
+        let conn = Connection::open(path)?;
+        conn.execute_batch(
+            "PRAGMA journal_mode=WAL;
+             PRAGMA foreign_keys=ON;
+             CREATE TABLE IF NOT EXISTS notes (
+               id TEXT PRIMARY KEY, title TEXT NOT NULL DEFAULT '', content TEXT NOT NULL DEFAULT '',
+               tags TEXT NOT NULL DEFAULT '[]', pinned INTEGER NOT NULL DEFAULT 0,
+               archived INTEGER NOT NULL DEFAULT 0, trashed INTEGER NOT NULL DEFAULT 0,
+               created_at TEXT NOT NULL, updated_at TEXT NOT NULL, device_id TEXT NOT NULL,
+               word_count INTEGER NOT NULL DEFAULT 0, deleted INTEGER NOT NULL DEFAULT 0
+             );
+             CREATE INDEX IF NOT EXISTS notes_updated ON notes(updated_at DESC);
+             CREATE TABLE IF NOT EXISTS tags (
+               name TEXT PRIMARY KEY, icon TEXT NOT NULL DEFAULT '', pinned INTEGER NOT NULL DEFAULT 0,
+               color TEXT NOT NULL DEFAULT '#df6b3c'
+             );
+             CREATE TABLE IF NOT EXISTS sync_state (key TEXT PRIMARY KEY, value TEXT NOT NULL);
+             CREATE TABLE IF NOT EXISTS conflicts (
+               id TEXT PRIMARY KEY, note_id TEXT NOT NULL, note_title TEXT NOT NULL,
+               local_content TEXT NOT NULL, remote_content TEXT NOT NULL, created_at TEXT NOT NULL
+             );",
+        )?;
+        Ok(Self(Mutex::new(conn)))
+    }
+
+    fn conn(&self) -> Result<std::sync::MutexGuard<'_, Connection>> {
+        self.0.lock().map_err(|_| anyhow!("数据库锁被占用"))
+    }
+
+    fn row_to_note(row: &rusqlite::Row<'_>) -> rusqlite::Result<Note> {
+        let tags_json: String = row.get("tags")?;
+        let tags: Vec<String> = serde_json::from_str(&tags_json).unwrap_or_default();
+        Ok(Note {
+            id: row.get("id")?, title: row.get("title")?, content: row.get("content")?,
+            tags, pinned: row.get::<_, i64>("pinned")? != 0,
+            archived: row.get::<_, i64>("archived")? != 0,
+            trashed: row.get::<_, i64>("trashed")? != 0,
+            created_at: row.get("created_at")?, updated_at: row.get("updated_at")?,
+            device_id: row.get("device_id")?, word_count: row.get("word_count")?,
+        })
+    }
+
+    const SELECT: &'static str = "SELECT id,title,content,tags,pinned,archived,trashed,created_at,updated_at,device_id,word_count FROM notes";
+
+    pub fn list_notes(&self, filter: &NoteFilter) -> Result<Vec<Note>> {
+        let conn = self.conn()?;
+        let (sql, param): (String, Option<String>) = match filter.kind.as_str() {
+            "pinned" => (format!("{} WHERE deleted=0 AND trashed=0 AND archived=0 AND pinned=1 ORDER BY updated_at DESC", Self::SELECT), None),
+            "archived" => (format!("{} WHERE deleted=0 AND trashed=0 AND archived=1 ORDER BY updated_at DESC", Self::SELECT), None),
+            "trash" => (format!("{} WHERE deleted=0 AND trashed=1 ORDER BY updated_at DESC", Self::SELECT), None),
+            "tag" => (
+                format!("{} WHERE deleted=0 AND trashed=0 AND archived=0 AND EXISTS (SELECT 1 FROM json_each(notes.tags) WHERE value=?1) ORDER BY pinned DESC, updated_at DESC", Self::SELECT),
+                filter.tag.clone(),
+            ),
+            _ => (format!("{} WHERE deleted=0 AND trashed=0 AND archived=0 ORDER BY pinned DESC, updated_at DESC", Self::SELECT), None),
+        };
+        let mut stmt = conn.prepare(&sql)?;
+        let rows = if let Some(tag) = param {
+            stmt.query_map(params![tag], Self::row_to_note)?
+        } else {
+            stmt.query_map([], Self::row_to_note)?
+        };
+        rows.collect::<rusqlite::Result<Vec<_>>>().map_err(Into::into)
+    }
+
+    pub fn all_notes(&self) -> Result<Vec<Note>> {
+        let conn = self.conn()?;
+        let mut stmt = conn.prepare(&format!("{} ORDER BY updated_at DESC", Self::SELECT))?;
+        let rows = stmt.query_map([], Self::row_to_note)?;
+        rows.collect::<rusqlite::Result<Vec<_>>>().map_err(Into::into)
+    }
+
+    pub fn get_note(&self, id: &str) -> Result<Option<Note>> {
+        let conn = self.conn()?;
+        let mut stmt = conn.prepare(&format!("{} WHERE id=?1 AND deleted=0", Self::SELECT))?;
+        let mut rows = stmt.query_map([id], Self::row_to_note)?;
+        match rows.next() { Some(r) => Ok(Some(r?)), None => Ok(None) }
+    }
+
+    pub fn create_note(&self) -> Result<Note> {
+        let now = Utc::now().to_rfc3339();
+        let note = Note {
+            id: Uuid::new_v4().to_string(), title: "无标题笔记".into(), content: String::new(),
+            tags: vec![], pinned: false, archived: false, trashed: false,
+            created_at: now.clone(), updated_at: now, device_id: device_id(), word_count: 0,
+        };
+        self.insert_note(&note)?;
+        Ok(note)
+    }
+
+    fn insert_note(&self, n: &Note) -> Result<()> {
+        let conn = self.conn()?;
+        conn.execute(
+            "INSERT INTO notes (id,title,content,tags,pinned,archived,trashed,created_at,updated_at,device_id,word_count,deleted)
+             VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,0)",
+            params![n.id, n.title, n.content, serde_json::to_string(&n.tags)?, n.pinned as i64,
+                n.archived as i64, n.trashed as i64, n.created_at, n.updated_at, n.device_id, n.word_count],
+        )?;
+        Ok(())
+    }
+
+    pub fn update_note(&self, id: &str, patch: serde_json::Value) -> Result<Note> {
+        let mut note = self.get_note(id)?.ok_or_else(|| anyhow!("笔记不存在"))?;
+        let p: NotePatch = serde_json::from_value(patch)?;
+        if let Some(c) = p.content { note.content = c; }
+        if let Some(t) = p.title { note.title = t; }
+        if let Some(t) = p.tags { note.tags = t; }
+        if let Some(v) = p.pinned { note.pinned = v; }
+        if let Some(v) = p.archived { note.archived = v; }
+        if let Some(v) = p.trashed { note.trashed = v; }
+        note.title = title_of(&note.content);
+        note.tags = extract_tags(&note.content);
+        note.word_count = word_count(&note.content);
+        note.updated_at = Utc::now().to_rfc3339();
+        let conn = self.conn()?;
+        conn.execute(
+            "UPDATE notes SET title=?2,content=?3,tags=?4,pinned=?5,archived=?6,trashed=?7,updated_at=?8,word_count=?9 WHERE id=?1",
+            params![id, note.title, note.content, serde_json::to_string(&note.tags)?, note.pinned as i64,
+                note.archived as i64, note.trashed as i64, note.updated_at, note.word_count],
+        )?;
+        Ok(note)
+    }
+
+    pub fn flag(&self, id: &str, field: &str) -> Result<Option<Note>> {
+        let allowed = ["pinned", "archived"];
+        if !allowed.contains(&field) { return Err(anyhow!("非法字段")); }
+        let conn = self.conn()?;
+        conn.execute(&format!("UPDATE notes SET {field}=NOT {field}, updated_at=?2 WHERE id=?1 AND deleted=0"), params![id, Utc::now().to_rfc3339()])?;
+        drop(conn);
+        self.get_note(id)
+    }
+
+    pub fn soft_delete(&self, id: &str, trashed: bool) -> Result<()> {
+        let conn = self.conn()?;
+        conn.execute("UPDATE notes SET trashed=?2, updated_at=?3 WHERE id=?1 AND deleted=0",
+            params![id, trashed as i64, Utc::now().to_rfc3339()])?;
+        Ok(())
+    }
+
+    /// 彻底删除保留墓碑记录，供 Git 同步传播删除
+    pub fn purge(&self, id: &str) -> Result<()> {
+        let conn = self.conn()?;
+        conn.execute("UPDATE notes SET deleted=1, trashed=1, updated_at=?2 WHERE id=?1",
+            params![id, Utc::now().to_rfc3339()])?;
+        Ok(())
+    }
+
+    pub fn search(&self, query: &str) -> Result<Vec<Note>> {
+        let q = format!("%{}%", query.trim().replace('%', "\\%"));
+        let conn = self.conn()?;
+        let mut stmt = conn.prepare(&format!(
+            "{} WHERE deleted=0 AND trashed=0 AND (title LIKE ?1 ESCAPE '\\' OR content LIKE ?1 ESCAPE '\\' OR tags LIKE ?1 ESCAPE '\\') ORDER BY updated_at DESC LIMIT 200",
+            Self::SELECT))?;
+        let rows = stmt.query_map([q], Self::row_to_note)?;
+        rows.collect::<rusqlite::Result<Vec<_>>>().map_err(Into::into)
+    }
+
+    // ---- 标签 ----
+
+    pub fn list_tags(&self) -> Result<Vec<Tag>> {
+        let conn = self.conn()?;
+        let mut stmt = conn.prepare("SELECT name,icon,pinned,color FROM tags ORDER BY pinned DESC, name")?;
+        let rows = stmt.query_map([], |r| Ok(Tag {
+            name: r.get("name")?, icon: r.get("icon")?, pinned: r.get::<_, i64>("pinned")? != 0, color: r.get("color")?,
+        }))?;
+        rows.collect::<rusqlite::Result<Vec<_>>>().map_err(Into::into)
+    }
+
+    pub fn update_tag(&self, name: &str, patch: serde_json::Value) -> Result<Option<Tag>> {
+        let p: TagPatch = serde_json::from_value(patch)?;
+        let new_name = p.name.clone().unwrap_or_else(|| name.to_string());
+        {
+            let conn = self.conn()?;
+            let exists: i64 = conn.query_row("SELECT COUNT(*) FROM tags WHERE name=?1", [name], |r| r.get(0))?;
+            if exists == 0 { return Ok(None); }
+        }
+        if new_name != name {
+            let re = regex::Regex::new(&format!(r"(^|\s)#{}", regex::escape(name)))?;
+            let replacement = format!("$1#{}", new_name);
+            let notes = self.all_notes()?;
+            for mut n in notes {
+                n.content = re.replace_all(&n.content, replacement.as_str()).to_string();
+                n.tags = extract_tags(&n.content);
+                n.updated_at = Utc::now().to_rfc3339();
+                let conn = self.conn()?;
+                conn.execute("UPDATE notes SET content=?2,tags=?3,updated_at=?4 WHERE id=?1",
+                    params![n.id, n.content, serde_json::to_string(&n.tags)?, n.updated_at])?;
+            }
+            let conn = self.conn()?;
+            conn.execute("UPDATE tags SET name=?2 WHERE name=?1", params![name, new_name])?;
+        }
+        let conn = self.conn()?;
+        conn.execute("UPDATE tags SET icon=COALESCE(?2,icon), pinned=COALESCE(?3,pinned), color=COALESCE(?4,color) WHERE name=?1",
+            params![new_name, p.icon, p.pinned.map(|v| v as i64), p.color])?;
+        drop(conn);
+        self.list_tags()?.into_iter().find(|t| t.name == new_name).map(Ok).transpose()
+    }
+
+    pub fn delete_tag(&self, name: &str) -> Result<()> {
+        let re = regex::Regex::new(&format!(r"(?:^|\s)#{}", regex::escape(name)))?;
+        for mut n in self.all_notes()? {
+            n.content = re.replace_all(&n.content, "").to_string();
+            n.tags = extract_tags(&n.content);
+            let conn = self.conn()?;
+            conn.execute("UPDATE notes SET content=?2,tags=?3 WHERE id=?1", params![n.id, n.content, serde_json::to_string(&n.tags)?])?;
+        }
+        let conn = self.conn()?;
+        conn.execute("DELETE FROM tags WHERE name=?1", [name])?;
+        Ok(())
+    }
+
+    pub fn seed_tags(&self) -> Result<()> {
+        let conn = self.conn()?;
+        let count: i64 = conn.query_row("SELECT COUNT(*) FROM tags", [], |r| r.get(0))?;
+        if count > 0 { return Ok(()); }
+        for (name, icon, color) in [
+            ("工作", "▣", "#2c4f9e"), ("阅读", "◈", "#3b7a4b"),
+            ("灵感", "✦", "#8f6fd6"), ("生活", "◇", "#c2412d"),
+        ] {
+            conn.execute("INSERT OR IGNORE INTO tags(name,icon,pinned,color) VALUES(?1,?2,0,?3)", params![name, icon, color])?;
+        }
+        Ok(())
+    }
+
+    // ---- 设置 / 同步状态 ----
+
+    pub fn state_get(&self, key: &str) -> Result<Option<String>> {
+        let conn = self.conn()?;
+        let mut stmt = conn.prepare("SELECT value FROM sync_state WHERE key=?1")?;
+        let mut rows = stmt.query([key])?;
+        match rows.next()? { Some(r) => Ok(Some(r.get(0)?)), None => Ok(None) }
+    }
+
+    pub fn state_set(&self, key: &str, value: &str) -> Result<()> {
+        let conn = self.conn()?;
+        conn.execute("INSERT INTO sync_state(key,value) VALUES(?1,?2) ON CONFLICT(key) DO UPDATE SET value=excluded.value",
+            params![key, value])?;
+        Ok(())
+    }
+
+    pub fn settings(&self) -> Result<Settings> {
+        match self.state_get("settings")? {
+            Some(v) => Ok(serde_json::from_str(&v).unwrap_or_default()),
+            None => Ok(Settings::default()),
+        }
+    }
+
+    pub fn update_settings(&self, patch: serde_json::Value) -> Result<Settings> {
+        let cur = serde_json::to_value(self.settings()?)?;
+        let mut merged = match cur { serde_json::Value::Object(m) => m, _ => serde_json::Map::new() };
+        if let serde_json::Value::Object(p) = patch {
+            for (k, v) in p { merged.insert(k, v); }
+        }
+        let next: Settings = serde_json::from_value(serde_json::Value::Object(merged))?;
+        self.state_set("settings", &serde_json::to_string(&next)?)?;
+        Ok(next)
+    }
+
+    /// 从 Git 文件写回本地库。返回 true 表示发生了变更。
+    pub fn upsert_from_sync(&self, fm: &Frontmatter) -> Result<bool> {
+        if let Some(mut n) = self.get_note(&fm.id)? {
+            if n.updated_at == fm.updated_at { return Ok(false); }
+            n.title = fm.title.clone();
+            n.content = fm.body.clone();
+            n.tags = fm.tags.clone();
+            n.pinned = fm.pinned;
+            n.archived = fm.archived;
+            n.trashed = fm.deleted;
+            n.updated_at = fm.updated_at.clone();
+            n.device_id = fm.device_id.clone();
+            n.word_count = word_count(&n.content);
+            let conn = self.conn()?;
+            conn.execute("UPDATE notes SET title=?2,content=?3,tags=?4,pinned=?5,archived=?6,trashed=?7,updated_at=?8,device_id=?9,word_count=?10 WHERE id=?1",
+                params![n.id, n.title, n.content, serde_json::to_string(&n.tags)?, n.pinned as i64,
+                    n.archived as i64, n.trashed as i64, n.updated_at, n.device_id, n.word_count])?;
+            return Ok(true);
+        }
+        let now = Utc::now().to_rfc3339();
+        let n = Note {
+            id: fm.id.clone(), title: fm.title.clone(), content: fm.body.clone(), tags: fm.tags.clone(),
+            pinned: fm.pinned, archived: fm.archived, trashed: fm.deleted,
+            created_at: fm.updated_at.clone().is_empty().then(|| now.clone()).unwrap_or_else(|| fm.updated_at.clone()),
+            updated_at: if fm.updated_at.is_empty() { now } else { fm.updated_at.clone() },
+            device_id: fm.device_id.clone(), word_count: word_count(&fm.body),
+        };
+        self.insert_note(&n)?;
+        Ok(true)
+    }
+
+    pub fn add_conflict(&self, note_id: &str, title: &str, local: &str, remote: &str) -> Result<()> {
+        let conn = self.conn()?;
+        conn.execute(
+            "INSERT OR REPLACE INTO conflicts(id,note_id,note_title,local_content,remote_content,created_at) VALUES(?1,?2,?3,?4,?5,?6)",
+            params![Uuid::new_v4().to_string(), note_id, title, local, remote, Utc::now().to_rfc3339()],
+        )?;
+        Ok(())
+    }
+
+    pub fn conflicts(&self) -> Result<Vec<serde_json::Value>> {
+        let conn = self.conn()?;
+        let mut stmt = conn.prepare("SELECT id,note_id,note_title,local_content,remote_content,created_at FROM conflicts ORDER BY created_at DESC")?;
+        let rows = stmt.query_map([], |r| Ok(serde_json::json!({
+            "id": r.get::<_, String>("id")?,
+            "note_id": r.get::<_, String>("note_id")?,
+            "title": r.get::<_, String>("note_title")?,
+            "local": r.get::<_, String>("local_content")?,
+            "remote": r.get::<_, String>("remote_content")?,
+            "created_at": r.get::<_, String>("created_at")?,
+        })))?;
+        rows.collect::<Result<Vec<_>, rusqlite::Error>>().map_err(Into::into)
+    }
+
+    pub fn resolve_conflict(&self, id: &str, keep: &str) -> Result<()> {
+        let conn = self.conn()?;
+        let (note_id, local, remote): (String, String, String) = conn.query_row(
+            "SELECT note_id,local_content,remote_content FROM conflicts WHERE id=?1", [id],
+            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?;
+        let chosen = if keep == "remote" { remote } else { local };
+        conn.execute("UPDATE notes SET content=?2,updated_at=?3,tags=?4,word_count=?5 WHERE id=?1",
+            params![note_id, chosen, Utc::now().to_rfc3339(), serde_json::to_string(&extract_tags(&chosen))?, word_count(&chosen)])?;
+        conn.execute("DELETE FROM conflicts WHERE id=?1", [id])?;
+        Ok(())
+    }
+}
+
+pub fn device_id() -> String {
+    let cached = std::env::temp_dir().join("crab-device-id");
+    if let Ok(id) = std::fs::read_to_string(&cached) {
+        let id = id.trim().to_string();
+        if !id.is_empty() { return id; }
+    }
+    let id = format!("{}-{}", hostname(), Uuid::new_v4().to_string().chars().take(8).collect::<String>());
+    let _ = std::fs::write(&cached, &id);
+    id
+}
+
+fn hostname() -> String {
+    std::env::var("COMPUTERNAME").or_else(|_| std::env::var("HOSTNAME")).unwrap_or_else(|_| "crab".into())
+}
