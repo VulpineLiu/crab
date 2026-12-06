@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Switch } from '@/components/ui/switch'
@@ -27,6 +27,19 @@ export function SettingsDialog({ open, onOpenChange, settings, onSave, sync, syn
   const [updateError, setUpdateError] = useState('')
   const [checking, setChecking] = useState(false)
   const [installing, setInstalling] = useState(false)
+
+  // 对话框是程序化打开的（侧栏按钮），Radix 不会触发 onOpenChange，
+  // 所以必须在 open 变 true 时主动把草稿对齐到最新设置；
+  // 否则字段是挂载时的空值，一点保存就把仓库地址/令牌清空。
+  const latest = useRef(settings)
+  latest.current = settings
+
+  useEffect(() => {
+    if (!open) return
+    setDraft(latest.current)
+    setUpdate(null)
+    setUpdateError('')
+  }, [open])
 
   useEffect(() => {
     void commands.appVersion().then(setVersion).catch(() => setVersion(''))
@@ -71,39 +84,41 @@ export function SettingsDialog({ open, onOpenChange, settings, onSave, sync, syn
 
   return (
     <Dialog open={open} onOpenChange={openDialog}>
-      <DialogContent className="max-w-lg">
+      <DialogContent className="max-w-xl">
         <DialogHeader>
           <DialogTitle>{t('settings.title')}</DialogTitle>
           <DialogDescription>{t('settings.desc')}</DialogDescription>
         </DialogHeader>
-        <DialogBody>
+        <DialogBody className="max-h-[min(74dvh,44rem)] overflow-x-hidden">
           <div className="settings-grid">
-            <div>
-              <label className="field-label">{t('settings.theme')}</label>
-              <div className="segmented">
-                {(['paper', 'sepia', 'ink'] as const).map((value) => (
-                  <Button key={value} size="sm" variant={draft.theme === value ? 'default' : 'outline'} onClick={() => setDraft({ ...draft, theme: value })}>{t(`settings.theme.${value}` as const)}</Button>
-                ))}
+            <div className="settings-options">
+              <div className="settings-option-row">
+                <label className="field-label">{t('settings.theme')}</label>
+                <div className="segmented">
+                  {(['paper', 'sepia', 'ink'] as const).map((value) => (
+                    <Button key={value} size="sm" variant={draft.theme === value ? 'default' : 'outline'} onClick={() => setDraft({ ...draft, theme: value })}>{t(`settings.theme.${value}` as const)}</Button>
+                  ))}
+                </div>
               </div>
-            </div>
-            <div>
-              <label className="field-label">{t('settings.density')}</label>
-              <div className="segmented">
-                {(['comfortable', 'calm', 'compact'] as const).map((value) => (
-                  <Button key={value} size="sm" variant={draft.density === value ? 'default' : 'outline'} onClick={() => setDraft({ ...draft, density: value })}>{t(`settings.density.${value}` as const)}</Button>
-                ))}
+              <div className="settings-option-row">
+                <label className="field-label">{t('settings.density')}</label>
+                <div className="segmented">
+                  {(['comfortable', 'calm', 'compact'] as const).map((value) => (
+                    <Button key={value} size="sm" variant={draft.density === value ? 'default' : 'outline'} onClick={() => setDraft({ ...draft, density: value })}>{t(`settings.density.${value}` as const)}</Button>
+                  ))}
+                </div>
               </div>
-            </div>
-            <div>
-              <label className="field-label">{t('settings.language')}</label>
-              <div className="segmented">
-                {([['zh', '中文'], ['en', 'English']] as const).map(([value, label]) => (
-                  <Button key={value} size="sm" variant={draft.language === value ? 'default' : 'outline'} onClick={() => setDraft({ ...draft, language: value as Lang })}>{label}</Button>
-                ))}
+              <div className="settings-option-row">
+                <label className="field-label">{t('settings.language')}</label>
+                <div className="segmented">
+                  {([['zh', '中文'], ['en', 'English']] as const).map(([value, label]) => (
+                    <Button key={value} size="sm" variant={draft.language === value ? 'default' : 'outline'} onClick={() => setDraft({ ...draft, language: value as Lang })}>{label}</Button>
+                  ))}
+                </div>
               </div>
             </div>
 
-            <div style={{ borderTop: '1px dashed var(--ll-pencil-mark)', paddingTop: 14 }}>
+            <div className="settings-block">
               <label className="field-label">{t('settings.repo')}</label>
               <Input
                 className="field-input"
@@ -111,43 +126,41 @@ export function SettingsDialog({ open, onOpenChange, settings, onSave, sync, syn
                 onChange={(e) => setDraft({ ...draft, repo_url: e.target.value })}
                 placeholder={t('settings.repoPlaceholder')}
               />
-              <p style={{ fontSize: 11, color: 'var(--ll-ink-muted)', margin: '6px 0 0' }}>
-                {t('settings.repoHint')}
-              </p>
-            </div>
-            <div>
-              <label className="field-label">{t('settings.user')}</label>
-              <Input
-                className="field-input"
-                value={draft.git_user}
-                onChange={(e) => setDraft({ ...draft, git_user: e.target.value })}
-                placeholder={t('settings.userPlaceholder')}
-                autoComplete="off"
-              />
-            </div>
-            <div>
-              <label className="field-label">{t('settings.token')}</label>
-              <Input
-                className="field-input"
-                type="password"
-                value={draft.git_token}
-                onChange={(e) => setDraft({ ...draft, git_token: e.target.value })}
-                placeholder={t('settings.tokenPlaceholder')}
-                autoComplete="off"
-              />
-              <p style={{ fontSize: 11, color: 'var(--ll-ink-muted)', margin: '6px 0 0' }}>
-                {t('settings.tokenHint')}
-              </p>
-            </div>
-            <div>
-              <label className="field-label">{t('settings.branch')}</label>
-              <Input className="field-input" value={draft.branch} onChange={(e) => setDraft({ ...draft, branch: e.target.value })} placeholder="main" />
-            </div>
-            <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
-              <Switch checked={draft.auto_sync} onCheckedChange={(v) => setDraft({ ...draft, auto_sync: v })} id="auto-sync" />
-              <label htmlFor="auto-sync" style={{ fontSize: 13 }}>{t('settings.autoSync')}</label>
-              <Input className="field-input w-20" type="number" min={1} value={draft.sync_interval} onChange={(e) => setDraft({ ...draft, sync_interval: Number(e.target.value) })} />
-              <span style={{ fontSize: 12, color: 'var(--ll-ink-muted)' }}>{t('settings.minutes')}</span>
+              <div className="settings-row-3">
+                <div>
+                  <label className="field-label">{t('settings.user')}</label>
+                  <Input
+                    className="field-input"
+                    value={draft.git_user}
+                    onChange={(e) => setDraft({ ...draft, git_user: e.target.value })}
+                    placeholder={t('settings.userPlaceholder')}
+                    autoComplete="off"
+                  />
+                </div>
+                <div>
+                  <label className="field-label">{t('settings.token')}</label>
+                  <Input
+                    className="field-input"
+                    type="password"
+                    value={draft.git_token}
+                    onChange={(e) => setDraft({ ...draft, git_token: e.target.value })}
+                    placeholder={t('settings.tokenPlaceholder')}
+                    autoComplete="off"
+                  />
+                </div>
+                <div>
+                  <label className="field-label">{t('settings.branch')}</label>
+                  <Input className="field-input" value={draft.branch} onChange={(e) => setDraft({ ...draft, branch: e.target.value })} placeholder="main" />
+                </div>
+              </div>
+              <p className="field-hint">{t('settings.repoHint')}</p>
+              <p className="field-hint">{t('settings.tokenHint')}</p>
+              <div className="settings-inline">
+                <Switch checked={draft.auto_sync} onCheckedChange={(v) => setDraft({ ...draft, auto_sync: v })} id="auto-sync" />
+                <label htmlFor="auto-sync" style={{ fontSize: 13 }}>{t('settings.autoSync')}</label>
+                <Input className="field-input field-num" type="number" min={1} value={draft.sync_interval} onChange={(e) => setDraft({ ...draft, sync_interval: Number(e.target.value) })} />
+                <span style={{ fontSize: 12, color: 'var(--ll-ink-muted)' }}>{t('settings.minutes')}</span>
+              </div>
             </div>
 
             <div style={{ border: '1.5px dashed var(--ll-pencil-mark)', borderRadius: '8px 13px 9px 12px', padding: 10, fontSize: 12 }}>
@@ -162,7 +175,7 @@ export function SettingsDialog({ open, onOpenChange, settings, onSave, sync, syn
               </div>
             </div>
 
-            <div style={{ borderTop: '1px dashed var(--ll-pencil-mark)', paddingTop: 14 }}>
+            <div className="settings-block">
               <label className="field-label">{t('settings.update')}</label>
               <div style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
                 <span style={{ fontSize: 12 }}>{t('settings.currentVersion')} <strong>v{version || '—'}</strong></span>

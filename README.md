@@ -98,7 +98,7 @@ node scripts/release.mjs --skip-build             # 只上传已构建产物
 ```
 
 脚本会读取 `src-tauri/tauri.conf.json` 的版本号，把 `src-tauri/target/release/bundle/` 下的
-`*-setup.exe` / `*.msi` / `*.dmg` 复制到 `release` 分支，并生成：
+`*-setup.exe`（macOS 上是 `*.dmg` / `*.app.tar.gz`）复制到 `release` 分支，并生成：
 
 ```json
 {
@@ -108,8 +108,14 @@ node scripts/release.mjs --skip-build             # 只上传已构建产物
 }
 ```
 
-升级过程是全静默的：下载 `setup.exe` 后由 `setup.exe /S` 在后台安装，装完自动拉起新版本，
-不出现任何安装向导（MSI 则走 `msiexec /qn`）。
+Windows 只发 NSIS 的 `setup.exe`（`bundle.targets` 里已去掉 msi），安装包与清单都只有一份。
+
+升级过程是全静默的：下载 `setup.exe` 后，应用先退出，由升级助手（一个隐藏的 PowerShell 进程）
+静默执行 `setup.exe /S`，装完再拉起新版本，全程不出现任何安装向导。助手脚本用
+`-EncodedCommand` 传递，路径里有中文也不会乱码；每一步都记在数据目录的 `update.log` 里，出问题可查。
+
+> 早期版本用 `cmd` 批处理里的 `start` 启动安装程序，某些环境下会弹出
+> 「Windows 找不到 '\' 文件」的系统对话框，0.1.5 起已彻底去掉这条路径。
 
 客户端在「设置 → 版本与更新」里点「检查更新」时，固定从官方仓库
 `https://git.unissense.tech/mula/nex_crab.git` 的 `release` 分支拉取 `latest.json` 比较版本号

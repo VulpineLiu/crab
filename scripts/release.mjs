@@ -50,8 +50,8 @@ function collectAssets(version) {
       if (match.test(f)) found.push({ dir, file: f, path: path.join(full, f) })
     }
   }
+  // Windows 只发 NSIS 的 setup.exe（msi 已不再构建，也不上传）
   add('nsis', /-setup\.exe$/i)
-  add('msi', /\.msi$/i)
   add('dmg', /\.dmg$/i)
   add('macos', /\.app\.tar\.gz$/i)
   // 只发布本次版本的产物：bundle 目录里可能残留旧版本安装包
@@ -115,11 +115,18 @@ const manifest = {
   version,
   notes: notes || previous.notes || '',
   released_at: new Date().toISOString(),
-  assets: { ...previous.assets },
+  assets: {},
 }
 
-// 同一平台可能有多个产物（nsis 的 setup.exe 与 msi），优先取 setup.exe：
-// 它支持 /S 静默安装，应用内升级才能做到无感
+// 发布分支只保留本次的安装包：清掉上一版残留（尤其是已不再发布的 msi）
+const keep = new Set(assets.map((a) => a.target))
+for (const f of fs.readdirSync(WORK)) {
+  if (/\.(exe|msi|dmg)$/i.test(f) || /\.app\.tar\.gz$/i.test(f)) {
+    if (!keep.has(f)) fs.rmSync(path.join(WORK, f), { force: true })
+  }
+}
+
+// 同一平台可能有多个产物，优先取 setup.exe：它支持 /S 静默安装，应用内升级才能做到无感
 const rank = (file) => (/-setup\.exe$/i.test(file) ? 3 : /\.msi$/i.test(file) ? 2 : 1)
 for (const a of assets) {
   fs.copyFileSync(a.path, path.join(WORK, a.target))

@@ -255,7 +255,7 @@ pub fn check_update(state: State<'_, AppState>) -> Result<UpdateInfo, String> {
 pub fn install_update(app: tauri::AppHandle, state: State<'_, AppState>, asset: String) -> Result<String, String> {
     let settings = state.db.settings().map_err(|e| e.to_string())?;
     let path = crate::updater::asset_path(&settings, &state.data_dir, &asset).map_err(|e| e.to_string())?;
-    crate::updater::install(&path).map_err(|e| e.to_string())?;
+    crate::updater::install(&path, &state.data_dir).map_err(|e| e.to_string())?;
     let shown = path.display().to_string();
     // 安装程序已启动，稍后退出当前进程，避免文件被占用
     std::thread::spawn(move || {
