@@ -54,9 +54,13 @@ function collectAssets(version) {
   add('msi', /\.msi$/i)
   add('dmg', /\.dmg$/i)
   add('macos', /\.app\.tar\.gz$/i)
-  if (found.length === 0) {
-    throw new Error(`没有在 ${BUNDLE} 找到安装包，请先执行 npm run tauri build`)
+  // 只发布本次版本的产物：bundle 目录里可能残留旧版本安装包
+  const current = found.filter((a) => a.file.includes(version))
+  if (current.length === 0) {
+    throw new Error(`没有在 ${BUNDLE} 找到 v${version} 的安装包，请先执行 npm run tauri build`)
   }
+  found.length = 0
+  found.push(...current)
   // 文件名带上版本号，便于多版本共存
   for (const a of found) {
     if (!a.file.includes(version)) {
