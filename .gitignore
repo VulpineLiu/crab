@@ -8,3 +8,4 @@ src-tauri/gen/
 tsconfig.tsbuildinfo
 .workbuddy/
 .release-work/
+.toolcache/

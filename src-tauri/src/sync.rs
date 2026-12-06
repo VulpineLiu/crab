@@ -17,9 +17,36 @@ fn probe_git(path: &str) -> bool {
         const CREATE_NO_WINDOW: u32 = 0x0800_0000;
         cmd.creation_flags(CREATE_NO_WINDOW);
     }
-    match cmd.output() {
-        Ok(out) => out.status.success() && String::from_utf8_lossy(&out.stdout).contains("git version"),
-        Err(_) => false,
+    let ok = match cmd.output() {
+        Ok(out) => {
+            let good = out.status.success() && String::from_utf8_lossy(&out.stdout).contains("git version");
+            if !good {
+                log_line(&format!(
+                    "[probe] {} -> {:?} out={:?} err={:?}",
+                    path,
+                    out.status.code(),
+                    String::from_utf8_lossy(&out.stdout).trim(),
+                    String::from_utf8_lossy(&out.stderr).trim()
+                ));
+            }
+            good
+        }
+        Err(e) => {
+            log_line(&format!("[probe] {} -> 无法启动：{}", path, e));
+            false
+        }
+    };
+    ok
+}
+
+fn log_line(line: &str) {
+    if let Ok(log_path) = std::env::var("CRAB_GIT_LOG") {
+        if !log_path.trim().is_empty() {
+            use std::io::Write;
+            if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(&log_path) {
+                let _ = f.write_all(format!("[{}] {}\n", Utc::now().to_rfc3339(), line).as_bytes());
+            }
+        }
     }
 }
 
@@ -88,24 +115,15 @@ fn spawn_git(program: &str, dir: Option<&Path>, args: &[&str]) -> Result<std::pr
 }
 
 fn log_git(dir: Option<&Path>, program: &str, args: &[&str], out: &std::process::Output) {
-    if let Ok(log_path) = std::env::var("CRAB_GIT_LOG") {
-        if !log_path.trim().is_empty() {
-            use std::io::Write;
-            let line = format!(
-                "[{}] cwd={:?} {} {} -> {:?}\n  out: {}\n  err: {}\n",
-                Utc::now().to_rfc3339(),
-                dir.map(|d| d.display().to_string()),
-                program,
-                args.join(" "),
-                out.status.code(),
-                String::from_utf8_lossy(&out.stdout).trim(),
-                String::from_utf8_lossy(&out.stderr).trim(),
-            );
-            if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(&log_path) {
-                let _ = f.write_all(line.as_bytes());
-            }
-        }
-    }
+    log_line(&format!(
+        "cwd={:?} {} {} -> {:?}\n  out: {}\n  err: {}",
+        dir.map(|d| d.display().to_string()),
+        program,
+        args.join(" "),
+        out.status.code(),
+        String::from_utf8_lossy(&out.stdout).trim(),
+        String::from_utf8_lossy(&out.stderr).trim(),
+    ));
 }
 
 pub(crate) fn run_git(dir: Option<&Path>, args: &[&str]) -> Result<String> {
@@ -231,14 +249,19 @@ fn read_remote_notes(dir: &Path) -> Result<HashMap<String, Frontmatter>> {
     Ok(map)
 }
 
+/// 同步目录是「可再生的缓存」：除 .git 与冲突副本外全部清掉再重建，
+/// 这样仓库里永远只有笔记文件，不会混进源码等无关内容。
 fn clean_generated(dir: &Path) -> Result<()> {
     for entry in std::fs::read_dir(dir)? {
-        let p = entry?.path();
-        if p.is_file() && p.extension().and_then(|e| e.to_str()) == Some("md") {
-            // 冲突副本由合并阶段生成，不属于「可再生缓存」，保留下来一并提交
-            let name = p.file_name().and_then(|n| n.to_str()).unwrap_or("");
-            if name.ends_with(".conflict.md") { continue; }
-            let _ = std::fs::remove_file(p);
+        let entry = entry?;
+        let path = entry.path();
+        let name = entry.file_name().to_string_lossy().to_string();
+        if name == ".git" { continue; }
+        if name.ends_with(".conflict.md") { continue; }
+        if path.is_dir() {
+            let _ = std::fs::remove_dir_all(&path);
+        } else {
+            let _ = std::fs::remove_file(&path);
         }
     }
     Ok(())
@@ -250,7 +273,8 @@ pub fn sync_now(db: &Db, settings: &Settings, data_dir: &Path) -> Result<SyncSta
         state.error = Some("请先在设置中指定 Git 仓库".into());
         return Ok(state);
     }
-    if !probe_git(&git_program()) {
+    // 用一次真实的 git 调用确认环境可用（内部带重试与重新解析），避免误报「没有 git」
+    if run_git(None, &["--version"]).is_err() {
         state.error = Some("未检测到可用的 Git，请先安装 Git for Windows（git-scm.com）后重试".into());
         return Ok(state);
     }

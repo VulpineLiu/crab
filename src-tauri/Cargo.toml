@@ -1,6 +1,6 @@
 [package]
 name = "crab"
-version = "0.1.0"
+version = "0.1.1"
 description = "Crab — a hand-drawn Markdown notebook with Git sync"
 authors = ["Crab"]
 edition = "2021"

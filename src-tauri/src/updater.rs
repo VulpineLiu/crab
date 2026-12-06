@@ -139,8 +139,15 @@ pub fn install(path: &Path) -> Result<()> {
     {
         use std::os::windows::process::CommandExt;
         const DETACHED_PROCESS: u32 = 0x0000_0008;
-        std::process::Command::new(path)
-            .creation_flags(DETACHED_PROCESS)
+        let is_msi = path.extension().and_then(|e| e.to_str()).map(|e| e.eq_ignore_ascii_case("msi")).unwrap_or(false);
+        let mut cmd = if is_msi {
+            let mut c = std::process::Command::new("msiexec");
+            c.arg("/i").arg(path);
+            c
+        } else {
+            std::process::Command::new(path)
+        };
+        cmd.creation_flags(DETACHED_PROCESS)
             .spawn()
             .map_err(|e| anyhow!("无法启动安装程序：{}", e))?;
         return Ok(());
