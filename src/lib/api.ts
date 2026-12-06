@@ -54,6 +54,7 @@ export interface Settings {
   branch: string
   git_user: string
   git_token: string
+  language: 'zh' | 'en'
 }
 
 export type NoteFilter =
@@ -120,6 +121,7 @@ const defaultSettings: Settings = {
   branch: 'main',
   git_user: '',
   git_token: '',
+  language: 'zh',
 }
 
 interface MockStore {
@@ -188,7 +190,13 @@ function mockInvoke(cmd: string, args: any = {}): Promise<any> {
       case 'update_note': {
         const n = s.notes.find((x) => x.id === args.id)
         if (!n) return null
-        Object.assign(n, args.patch, { updated_at: now(), word_count: wordCount(args.patch.content ?? n.content), tags: extractTags(args.patch.content ?? n.content) })
+        const hasTags = Object.prototype.hasOwnProperty.call(args.patch, 'tags')
+        Object.assign(n, args.patch, {
+          updated_at: now(),
+          word_count: wordCount(args.patch.content ?? n.content),
+          // 标签是独立元数据：显式传入就用传入的，否则从正文推导
+          tags: hasTags ? (args.patch.tags as string[]) : extractTags(args.patch.content ?? n.content),
+        })
         n.title = titleOf(n.content)
         save(); return n
       }

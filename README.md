@@ -2,6 +2,7 @@
 
 一款手绘纸感的 Markdown 笔记软件。底层 Rust，前端 React + Looseleaf 样式库，用你自己的 Git 仓库做多端同步。
 
+- 界面支持中文 / English 切换（设置 → 语言）
 - 功能规格：[docs/FEATURES.md](docs/FEATURES.md)
 - 技术架构：[docs/ARCHITECTURE.md](docs/ARCHITECTURE.md)
 
@@ -30,7 +31,7 @@ npm run tauri build    # 生成安装包
 
 产物位置：
 
-- Windows：`src-tauri/target/release/bundle/msi/`、`.../nsis/`
+- Windows：`.../bundle/nsis/Crab_<版本>_x64-setup.exe`（推荐分发）与 `.../bundle/msi/*.msi`
 - macOS：`src-tauri/target/release/bundle/dmg/`、`.../macos/`
 
 ### macOS 构建
@@ -60,6 +61,9 @@ npx tauri icon .tmp/crab-icon.png
 1. 新建一个空仓库（GitHub / GitLab / 自建 Git / 本地裸仓库均可）。
 2. 打开 Crab → 设置 → 填写仓库地址与分支（默认 `main`）。
 3. 点击「立即同步」。
+
+标签是笔记的独立元数据（存在 frontmatter 的 `crab_tags` 里），在编辑器的标签栏增删不会改动正文；
+正文里手写 `#标签` 也仍然会被识别。左侧栏的标签只用于筛选，不提供增删改。
 
 工作原理：笔记被导出为带 frontmatter 的 Markdown 文件（`crab_id`、`crab_updated`、`crab_device` 等），提交到你的仓库。同步时先拉取远端、按时间戳合并，再把本地权威库重新生成文件并提交。双方同时修改时保留冲突副本，不丢数据。
 
@@ -96,6 +100,9 @@ node scripts/release.mjs --skip-build             # 只上传已构建产物
   "assets": { "windows": { "file": "Crab_0.2.0_x64-setup.exe", "size": 12345678 } }
 }
 ```
+
+升级过程是全静默的：下载 `setup.exe` 后由 `setup.exe /S` 在后台安装，装完自动拉起新版本，
+不出现任何安装向导（MSI 则走 `msiexec /qn`）。
 
 客户端在「设置 → 版本与更新」里点「检查更新」时，固定从官方仓库
 `https://git.unissense.tech/mula/nex_crab.git` 的 `release` 分支拉取 `latest.json` 比较版本号

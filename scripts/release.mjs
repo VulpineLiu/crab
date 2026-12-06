@@ -114,10 +114,16 @@ const manifest = {
   assets: { ...previous.assets },
 }
 
+// 同一平台可能有多个产物（nsis 的 setup.exe 与 msi），优先取 setup.exe：
+// 它支持 /S 静默安装，应用内升级才能做到无感
+const rank = (file) => (/-setup\.exe$/i.test(file) ? 3 : /\.msi$/i.test(file) ? 2 : 1)
 for (const a of assets) {
   fs.copyFileSync(a.path, path.join(WORK, a.target))
   const key = a.target.endsWith('.dmg') || a.target.endsWith('.app.tar.gz') ? 'macos' : 'windows'
-  manifest.assets[key] = { file: a.target, size: fs.statSync(a.path).size }
+  const prevRank = manifest.assets[key] ? rank(manifest.assets[key].file) : 0
+  if (rank(a.target) >= prevRank) {
+    manifest.assets[key] = { file: a.target, size: fs.statSync(a.path).size }
+  }
 }
 
 fs.writeFileSync(manifestPath, JSON.stringify(manifest, null, 2) + '\n')

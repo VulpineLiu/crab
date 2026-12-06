@@ -9,3 +9,4 @@ tsconfig.tsbuildinfo
 .workbuddy/
 .release-work/
 .toolcache/
+.toolcache2/

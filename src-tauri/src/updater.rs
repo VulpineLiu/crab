@@ -139,15 +139,38 @@ pub fn install(path: &Path) -> Result<()> {
     {
         use std::os::windows::process::CommandExt;
         const DETACHED_PROCESS: u32 = 0x0000_0008;
-        let is_msi = path.extension().and_then(|e| e.to_str()).map(|e| e.eq_ignore_ascii_case("msi")).unwrap_or(false);
-        let mut cmd = if is_msi {
-            let mut c = std::process::Command::new("msiexec");
-            c.arg("/i").arg(path);
-            c
+        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+        let exe = std::env::current_exe().unwrap_or_default().display().to_string();
+        let pkg = path.display().to_string();
+        let is_msi = path
+            .extension()
+            .and_then(|e| e.to_str())
+            .map(|e| e.eq_ignore_ascii_case("msi"))
+            .unwrap_or(false);
+        // 静默安装：NSIS 走 /S，MSI 走 msiexec /qn，全程无向导；
+        // 装完自动拉起新版本，用户只需要等几秒。
+        //
+        // 用批处理文件而不是把命令塞进 `cmd /C`：命令里带引号路径时，
+        // Rust 的实参转义会和 cmd 的引号规则打架，脚本文件最稳。
+        let wait_cmd = if is_msi {
+            format!("start \"\" /wait msiexec /i \"{}\" /qn /norestart", pkg)
         } else {
-            std::process::Command::new(path)
+            format!("start \"\" /wait \"{}\" /S", pkg)
         };
-        cmd.creation_flags(DETACHED_PROCESS)
+        let body = format!(
+            "@echo off\r\n{}\r\nstart \"\" \"{}\"\r\n",
+            wait_cmd, exe
+        );
+        let script_path = path
+            .parent()
+            .unwrap_or_else(|| Path::new("."))
+            .join("apply-update.cmd");
+        std::fs::write(&script_path, body)
+            .map_err(|e| anyhow!("无法写入升级脚本：{}", e))?;
+        let script_arg = script_path.display().to_string();
+        std::process::Command::new("cmd")
+            .args(["/C", script_arg.as_str()])
+            .creation_flags(DETACHED_PROCESS | CREATE_NO_WINDOW)
             .spawn()
             .map_err(|e| anyhow!("无法启动安装程序：{}", e))?;
         return Ok(());

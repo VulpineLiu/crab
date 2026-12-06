@@ -134,14 +134,19 @@ impl Db {
     pub fn update_note(&self, id: &str, patch: serde_json::Value) -> Result<Note> {
         let mut note = self.get_note(id)?.ok_or_else(|| anyhow!("笔记不存在"))?;
         let p: NotePatch = serde_json::from_value(patch)?;
+        // 标签是独立元数据：显式传入时以传入为准（标签栏增删），
+        // 否则从正文里的 #tag 推导（用户手打标签的兼容路径）
+        let explicit_tags = p.tags.map(|t| crate::markdown::normalize_tags(&t));
         if let Some(c) = p.content { note.content = c; }
         if let Some(t) = p.title { note.title = t; }
-        if let Some(t) = p.tags { note.tags = t; }
         if let Some(v) = p.pinned { note.pinned = v; }
         if let Some(v) = p.archived { note.archived = v; }
         if let Some(v) = p.trashed { note.trashed = v; }
         note.title = title_of(&note.content);
-        note.tags = extract_tags(&note.content);
+        note.tags = match explicit_tags {
+            Some(t) => t,
+            None => extract_tags(&note.content),
+        };
         note.word_count = word_count(&note.content);
         note.updated_at = Utc::now().to_rfc3339();
         let conn = self.conn()?;

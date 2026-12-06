@@ -282,3 +282,9 @@ mark { background: var(--ll-hi); color: var(--ll-ink); border-radius: 2px; }
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { transition-duration: .01ms !important; animation-duration: .01ms !important; }
 }
+
+/* 同步进行中的旋转图标 */
+@keyframes crab-spin { to { transform: rotate(360deg); } }
+.spin { animation: crab-spin 900ms linear infinite; }
+.icon-btn:disabled { opacity: .5; cursor: not-allowed; }
+.icon-btn:disabled:hover { background: transparent; }

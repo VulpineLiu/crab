@@ -104,3 +104,16 @@ pub fn safe_filename(note: &Note) -> String {
     if base.len() > 60 { base = base.chars().take(60).collect(); }
     format!("{}-{}.md", base.trim(), note.id)
 }
+
+/// 规范化标签列表：去掉前缀 `#`、去空白、去重、保持顺序
+pub fn normalize_tags(list: &[String]) -> Vec<String> {
+    let mut out: Vec<String> = Vec::new();
+    for raw in list {
+        let t = raw.trim().trim_start_matches('#').trim();
+        if t.is_empty() { continue; }
+        if !out.iter().any(|x| x == t) {
+            out.push(t.to_string());
+        }
+    }
+    out
+}

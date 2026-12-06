@@ -1,6 +1,7 @@
 import { Input } from '@/components/ui/input'
 import { Icon } from '@/components/ui/icon'
 import type { Note, NoteFilter } from '@/lib/api'
+import { useI18n } from '@/lib/i18n'
 import { plainText } from '@/lib/markdown'
 
 interface Props {
@@ -22,47 +23,49 @@ function highlight(text: string, query: string) {
   return parts.map((p, i) => p.toLowerCase() === query.trim().toLowerCase() ? <mark key={i}>{p}</mark> : <span key={i}>{p}</span>)
 }
 
-function timeAgo(iso: string) {
-  const diff = Date.now() - new Date(iso).getTime()
-  const mins = Math.floor(diff / 60000)
-  if (mins < 1) return '刚刚'
-  if (mins < 60) return `${mins} 分钟前`
-  const hours = Math.floor(mins / 60)
-  if (hours < 24) return `${hours} 小时前`
-  const days = Math.floor(hours / 24)
-  if (days < 7) return `${days} 天前`
-  return new Date(iso).toLocaleDateString('zh-CN', { month: 'numeric', day: 'numeric' })
-}
-
-const titles: Record<NoteFilter['kind'], string> = {
-  notes: '全部笔记',
-  pinned: '置顶笔记',
-  archived: '归档',
-  trash: '废纸篓',
-  tag: '标签',
-}
-
 export function NoteList({ notes, filter, query, onQuery, selectedId, onSelect, onNew, dense, onToggleDense }: Props) {
+  const { t } = useI18n()
+
+  const timeAgo = (iso: string) => {
+    const diff = Date.now() - new Date(iso).getTime()
+    const mins = Math.floor(diff / 60000)
+    if (mins < 1) return t('time.justNow')
+    if (mins < 60) return t('time.minutes', { n: mins })
+    const hours = Math.floor(mins / 60)
+    if (hours < 24) return t('time.hours', { n: hours })
+    const days = Math.floor(hours / 24)
+    if (days < 7) return t('time.days', { n: days })
+    return new Date(iso).toLocaleDateString(undefined, { month: 'numeric', day: 'numeric' })
+  }
+
+  const titles: Record<NoteFilter['kind'], string> = {
+    notes: t('nav.all'),
+    pinned: t('nav.pinned'),
+    archived: t('nav.archived'),
+    trash: t('nav.trash'),
+    tag: t('nav.section.tags'),
+  }
+
   const title = filter.kind === 'tag' ? `#${filter.tag}` : titles[filter.kind]
   return (
     <section className="note-list">
       <div className="list-head">
         <div className="list-title-row">
           <div>
-            <div className="list-title">{query ? '搜索结果' : title}</div>
-            <div className="list-sub">{notes.length} 篇笔记</div>
+            <div className="list-title">{query ? t('list.searchTitle') : title}</div>
+            <div className="list-sub">{t('list.count', { n: notes.length })}</div>
           </div>
           <div className="list-actions">
             <button
               className={`icon-btn plain view-toggle ${dense ? 'on' : ''}`}
               onClick={onToggleDense}
-              title={dense ? '切换到详细视图' : '切换到简要视图'}
-              aria-label={dense ? '切换到详细视图' : '切换到简要视图'}
+              title={dense ? t('list.toDetailed') : t('list.toDense')}
+              aria-label={dense ? t('list.toDetailed') : t('list.toDense')}
               aria-pressed={dense}
             >
               <Icon name={dense ? 'layout-dashboard' : 'list-filter'} size={15} />
             </button>
-            <button className="icon-btn plain" onClick={onNew} title="新建笔记"><Icon name="plus" size={15} /></button>
+            <button className="icon-btn plain" onClick={onNew} title={t('app.newNote')}><Icon name="plus" size={15} /></button>
           </div>
         </div>
         <div style={{ marginTop: 10, position: 'relative' }}>
@@ -70,9 +73,9 @@ export function NoteList({ notes, filter, query, onQuery, selectedId, onSelect, 
           <Input
             value={query}
             onChange={(e) => onQuery(e.target.value)}
-            placeholder="搜索笔记、标签…"
+            placeholder={t('list.searchPlaceholder')}
             className="w-full pl-9"
-            aria-label="搜索笔记"
+            aria-label={t('list.searchPlaceholder')}
           />
         </div>
       </div>
@@ -81,7 +84,7 @@ export function NoteList({ notes, filter, query, onQuery, selectedId, onSelect, 
           <div className="empty-state" style={{ padding: '40px 10px' }}>
             <div>
               <div className="big">∅</div>
-              <p>{query ? '没有找到匹配的笔记' : '这里还空着'}</p>
+              <p>{query ? t('app.noResults') : t('app.emptyList')}</p>
             </div>
           </div>
         )}
@@ -89,20 +92,20 @@ export function NoteList({ notes, filter, query, onQuery, selectedId, onSelect, 
           <button key={n.id} className={`note-card dense ${selectedId === n.id ? 'active' : ''}`} onClick={() => onSelect(n.id)} title={n.title}>
             <span className="dense-title">
               {n.pinned && <span className="dense-pin">✦</span>}
-              {highlight(n.title || '空白笔记', query)}
+              {highlight(n.title || t('app.untitled'), query)}
             </span>
             <span className="dense-time">{timeAgo(n.updated_at)}</span>
           </button>
         ) : (
           <button key={n.id} className={`note-card ${selectedId === n.id ? 'active' : ''}`} onClick={() => onSelect(n.id)}>
-            {n.pinned && <span className="pin-mark" title="置顶">✦</span>}
+            {n.pinned && <span className="pin-mark" title={t('editor.pin')}>✦</span>}
             <h3>{highlight(n.title, query)}</h3>
-            <p>{highlight(plainText(n.content).slice(0, 110) || '空白笔记', query)}</p>
+            <p>{highlight(plainText(n.content).slice(0, 110) || t('app.blankNote'), query)}</p>
             <div className="note-meta">
               <span>{timeAgo(n.updated_at)}</span>
               <span>·</span>
-              <span>{n.word_count} 字</span>
-              {n.tags.slice(0, 2).map((t) => <span key={t} className="note-tag">#{t}</span>)}
+              <span>{t('list.words', { n: n.word_count })}</span>
+              {n.tags.slice(0, 2).map((tag) => <span key={tag} className="note-tag">#{tag}</span>)}
             </div>
           </button>
         ))}

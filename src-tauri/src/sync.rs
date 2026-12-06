@@ -127,10 +127,25 @@ fn log_git(dir: Option<&Path>, program: &str, args: &[&str], out: &std::process:
 }
 
 pub(crate) fn run_git(dir: Option<&Path>, args: &[&str]) -> Result<String> {
-    let mut last: Option<std::process::Output> = None;
-    for attempt in 0..3u64 {
+    const ATTEMPTS: u64 = 4;
+    let mut last_out: Option<std::process::Output> = None;
+    let mut last_spawn_err: Option<String> = None;
+
+    for attempt in 0..ATTEMPTS {
         let program = git_program();
-        let out = spawn_git(&program, dir, args)?;
+        let out = match spawn_git(&program, dir, args) {
+            Ok(out) => out,
+            Err(e) => {
+                // 进程压根没起来（被杀软/系统瞬时拦截），重新探测 git 后重试
+                last_spawn_err = Some(e.to_string());
+                last_out = None;
+                forget_git();
+                if attempt + 1 < ATTEMPTS {
+                    std::thread::sleep(std::time::Duration::from_millis(200 * (attempt + 1)));
+                }
+                continue;
+            }
+        };
         log_git(dir, &program, args, &out);
         if out.status.success() {
             return Ok(String::from_utf8_lossy(&out.stdout).trim().to_string());
@@ -139,22 +154,28 @@ pub(crate) fn run_git(dir: Option<&Path>, args: &[&str]) -> Result<String> {
         let transient = out.stdout.is_empty()
             && out.stderr.is_empty()
             && matches!(out.status.code(), None | Some(5));
-        last = Some(out);
+        last_out = Some(out);
         if !transient { break; }
         forget_git();
-        if attempt < 2 {
-            std::thread::sleep(std::time::Duration::from_millis(160 * (attempt + 1)));
+        if attempt + 1 < ATTEMPTS {
+            std::thread::sleep(std::time::Duration::from_millis(200 * (attempt + 1)));
         }
     }
-    let out = last.expect("run_git 至少执行一次");
-    let err = String::from_utf8_lossy(&out.stderr).trim().to_string();
-    let detail = if err.is_empty() {
-        let code = out.status.code().map(|c| c.to_string()).unwrap_or_else(|| "未知".into());
-        format!("退出码 {}（无输出）", code)
-    } else {
-        err
-    };
-    Err(anyhow!("git {} 失败：{}", args.first().copied().unwrap_or(""), detail))
+
+    if let Some(out) = last_out {
+        let err = String::from_utf8_lossy(&out.stderr).trim().to_string();
+        let detail = if err.is_empty() {
+            let code = out.status.code().map(|c| c.to_string()).unwrap_or_else(|| "未知".into());
+            format!("退出码 {}（无输出）", code)
+        } else {
+            err
+        };
+        return Err(anyhow!("git {} 失败：{}", args.first().copied().unwrap_or(""), detail));
+    }
+    Err(anyhow!(
+        "无法启动 Git：{}",
+        last_spawn_err.unwrap_or_else(|| "未知原因".into())
+    ))
 }
 
 pub(crate) fn try_git(dir: Option<&Path>, args: &[&str]) -> bool {

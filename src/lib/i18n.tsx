@@ -1,0 +1,278 @@
+import { createContext, useContext, useMemo, type ReactNode } from 'react'
+
+export type Lang = 'zh' | 'en'
+
+const zh = {
+  'app.tagline': '纸上的想法，不会丢',
+  'app.newNote': '新建笔记',
+  'app.untitled': '无标题笔记',
+  'app.blankNote': '空白笔记',
+  'app.selectNote': '选择一篇笔记，或者新建一篇。',
+  'app.emptyList': '这里还空着',
+  'app.noResults': '没有找到匹配的笔记',
+
+  'nav.section.notes': '笔记',
+  'nav.section.tags': '标签',
+  'nav.all': '全部笔记',
+  'nav.pinned': '置顶',
+  'nav.archived': '归档',
+  'nav.trash': '废纸篓',
+  'nav.sync.connected': 'Git 同步已连接',
+  'nav.sync.unconfigured': '尚未配置同步',
+  'nav.sync.linkHint': '链接你的 Git 仓库',
+  'nav.sync.lastAt': '上次同步 {time}',
+  'nav.sync.now': '同步',
+  'nav.sync.running': '同步中',
+  'nav.settings': '设置',
+  'nav.collapse': '收起侧栏',
+  'nav.expand': '展开侧栏',
+
+  'list.searchTitle': '搜索结果',
+  'list.count': '{n} 篇笔记',
+  'list.searchPlaceholder': '搜索笔记、标签…',
+  'list.toDense': '切换到简要视图',
+  'list.toDetailed': '切换到详细视图',
+  'list.words': '{n} 字',
+
+  'time.justNow': '刚刚',
+  'time.minutes': '{n} 分钟前',
+  'time.hours': '{n} 小时前',
+  'time.days': '{n} 天前',
+
+  'editor.pin': '置顶',
+  'editor.unpin': '取消置顶',
+  'editor.archive': '归档',
+  'editor.unarchive': '取消归档',
+  'editor.export': '导出 Markdown',
+  'editor.trash': '移入废纸篓',
+  'editor.restore': '恢复',
+  'editor.purge': '彻底删除',
+  'editor.mode.edit': '编写',
+  'editor.mode.split': '分屏',
+  'editor.mode.preview': '预览',
+  'editor.addTag': '添加标签…',
+  'editor.removeTag': '移除标签',
+  'editor.placeholder': '在这里写下想法…支持 Markdown',
+  'editor.outline': '大纲',
+  'editor.showOutline': '显示大纲',
+  'editor.hideOutline': '隐藏大纲',
+  'editor.tool.heading': '标题',
+  'editor.tool.bold': '粗体',
+  'editor.tool.italic': '斜体',
+  'editor.tool.todo': '待办',
+  'editor.tool.list': '列表',
+  'editor.tool.quote': '引用',
+  'editor.tool.code': '代码块',
+  'editor.tool.table': '表格',
+  'editor.tool.link': '链接',
+
+  'status.words': '{n} 字',
+  'status.lines': '{n} 行',
+  'status.updated': '更新于 {time}',
+
+  'settings.title': '设置',
+  'settings.desc': '外观、Git 同步与数据安全',
+  'settings.theme': '主题',
+  'settings.theme.paper': '纸张白',
+  'settings.theme.sepia': '羊皮纸',
+  'settings.theme.ink': '墨夜',
+  'settings.density': '界面密度',
+  'settings.density.comfortable': '舒适',
+  'settings.density.calm': '安静',
+  'settings.density.compact': '紧凑',
+  'settings.language': '语言',
+  'settings.repo': 'Git 仓库地址',
+  'settings.repoPlaceholder': 'https://github.com/you/notes.git 或本地路径',
+  'settings.repoHint': '每次同步会把笔记写成带 frontmatter 的 Markdown 文件，提交到你指定的仓库。支持 HTTPS / SSH / 本地裸仓库。',
+  'settings.user': '仓库账号（可选）',
+  'settings.userPlaceholder': 'GitHub / Gitea 用户名',
+  'settings.token': '访问令牌 / 密码（可选）',
+  'settings.tokenPlaceholder': 'Personal Access Token',
+  'settings.tokenHint': '私有仓库才需要；留空则用系统 Git 凭据管理器。',
+  'settings.branch': '分支',
+  'settings.autoSync': '自动同步',
+  'settings.minutes': '分钟',
+  'settings.status': '状态：{state}',
+  'settings.connected': '已连接',
+  'settings.unconfigured': '未配置',
+  'settings.noRepo': '尚未指定仓库',
+  'settings.lastSync': '上次同步：{time}',
+  'settings.syncNow': '立即同步',
+  'settings.syncing': '同步中…',
+  'settings.update': '版本与更新',
+  'settings.currentVersion': '当前版本',
+  'settings.check': '检查更新',
+  'settings.checking': '检查中…',
+  'settings.upgradeTo': '升级到 v{version}',
+  'settings.installing': '正在安装…',
+  'settings.upToDate': '已是最新版本（远端 v{version}）。',
+  'settings.newVersion': '新版本 v{version}',
+  'settings.updateHint': '升级固定读取官方仓库 release 分支，与同步仓库无关。',
+  'settings.cancel': '取消',
+  'settings.save': '保存',
+  'settings.saving': '保存中…',
+
+  'toast.created': '已创建新笔记',
+  'toast.synced': '同步完成',
+  'toast.syncFailed': '同步失败：{error}',
+  'toast.settingsSaved': '设置已保存',
+  'toast.trashed': '已移入废纸篓',
+  'toast.exported': '已导出 {format}',
+  'toast.tagAdded': '已添加标签 #{tag}',
+} as const
+
+export type TKey = keyof typeof zh
+
+const en: Record<TKey, string> = {
+  'app.tagline': 'Ideas on paper, never lost',
+  'app.newNote': 'New note',
+  'app.untitled': 'Untitled note',
+  'app.blankNote': 'Empty note',
+  'app.selectNote': 'Pick a note, or create a new one.',
+  'app.emptyList': 'Nothing here yet',
+  'app.noResults': 'No notes match your search',
+
+  'nav.section.notes': 'Notes',
+  'nav.section.tags': 'Tags',
+  'nav.all': 'All notes',
+  'nav.pinned': 'Pinned',
+  'nav.archived': 'Archive',
+  'nav.trash': 'Trash',
+  'nav.sync.connected': 'Git sync connected',
+  'nav.sync.unconfigured': 'Sync not configured',
+  'nav.sync.linkHint': 'Link your Git repository',
+  'nav.sync.lastAt': 'Last sync {time}',
+  'nav.sync.now': 'Sync',
+  'nav.sync.running': 'Syncing',
+  'nav.settings': 'Settings',
+  'nav.collapse': 'Collapse sidebar',
+  'nav.expand': 'Expand sidebar',
+
+  'list.searchTitle': 'Search results',
+  'list.count': '{n} notes',
+  'list.searchPlaceholder': 'Search notes and tags…',
+  'list.toDense': 'Switch to compact view',
+  'list.toDetailed': 'Switch to detailed view',
+  'list.words': '{n} words',
+
+  'time.justNow': 'just now',
+  'time.minutes': '{n} min ago',
+  'time.hours': '{n} h ago',
+  'time.days': '{n} d ago',
+
+  'editor.pin': 'Pin',
+  'editor.unpin': 'Unpin',
+  'editor.archive': 'Archive',
+  'editor.unarchive': 'Unarchive',
+  'editor.export': 'Export Markdown',
+  'editor.trash': 'Move to trash',
+  'editor.restore': 'Restore',
+  'editor.purge': 'Delete permanently',
+  'editor.mode.edit': 'Write',
+  'editor.mode.split': 'Split',
+  'editor.mode.preview': 'Preview',
+  'editor.addTag': 'Add tag…',
+  'editor.removeTag': 'Remove tag',
+  'editor.placeholder': 'Write your thoughts… Markdown supported',
+  'editor.outline': 'Outline',
+  'editor.showOutline': 'Show outline',
+  'editor.hideOutline': 'Hide outline',
+  'editor.tool.heading': 'Heading',
+  'editor.tool.bold': 'Bold',
+  'editor.tool.italic': 'Italic',
+  'editor.tool.todo': 'To-do',
+  'editor.tool.list': 'List',
+  'editor.tool.quote': 'Quote',
+  'editor.tool.code': 'Code block',
+  'editor.tool.table': 'Table',
+  'editor.tool.link': 'Link',
+
+  'status.words': '{n} words',
+  'status.lines': '{n} lines',
+  'status.updated': 'Updated {time}',
+
+  'settings.title': 'Settings',
+  'settings.desc': 'Appearance, Git sync and data safety',
+  'settings.theme': 'Theme',
+  'settings.theme.paper': 'Paper',
+  'settings.theme.sepia': 'Sepia',
+  'settings.theme.ink': 'Ink',
+  'settings.density': 'Density',
+  'settings.density.comfortable': 'Comfortable',
+  'settings.density.calm': 'Calm',
+  'settings.density.compact': 'Compact',
+  'settings.language': 'Language',
+  'settings.repo': 'Git repository',
+  'settings.repoPlaceholder': 'https://github.com/you/notes.git or a local path',
+  'settings.repoHint': 'Each sync writes your notes as Markdown with frontmatter and commits them to your repository. HTTPS, SSH and local bare repos are supported.',
+  'settings.user': 'Repository user (optional)',
+  'settings.userPlaceholder': 'GitHub / Gitea username',
+  'settings.token': 'Access token / password (optional)',
+  'settings.tokenPlaceholder': 'Personal Access Token',
+  'settings.tokenHint': 'Only needed for private repos; leave empty to use the system Git credential manager.',
+  'settings.branch': 'Branch',
+  'settings.autoSync': 'Auto sync',
+  'settings.minutes': 'min',
+  'settings.status': 'Status: {state}',
+  'settings.connected': 'Connected',
+  'settings.unconfigured': 'Not configured',
+  'settings.noRepo': 'No repository yet',
+  'settings.lastSync': 'Last sync: {time}',
+  'settings.syncNow': 'Sync now',
+  'settings.syncing': 'Syncing…',
+  'settings.update': 'Version and updates',
+  'settings.currentVersion': 'Current version',
+  'settings.check': 'Check for updates',
+  'settings.checking': 'Checking…',
+  'settings.upgradeTo': 'Update to v{version}',
+  'settings.installing': 'Installing…',
+  'settings.upToDate': 'You are up to date (remote v{version}).',
+  'settings.newVersion': 'New version v{version}',
+  'settings.updateHint': 'Updates always come from the release branch of the official repository, independent of your sync repository.',
+  'settings.cancel': 'Cancel',
+  'settings.save': 'Save',
+  'settings.saving': 'Saving…',
+
+  'toast.created': 'Note created',
+  'toast.synced': 'Sync complete',
+  'toast.syncFailed': 'Sync failed: {error}',
+  'toast.settingsSaved': 'Settings saved',
+  'toast.trashed': 'Moved to trash',
+  'toast.exported': 'Exported {format}',
+  'toast.tagAdded': 'Tag #{tag} added',
+}
+
+const tables: Record<Lang, Record<TKey, string>> = { zh, en }
+
+interface I18nValue {
+  lang: Lang
+  locale: string
+  t: (key: TKey, vars?: Record<string, string | number>) => string
+}
+
+const I18nContext = createContext<I18nValue>({
+  lang: 'zh',
+  locale: 'zh-CN',
+  t: (key) => zh[key],
+})
+
+export function I18nProvider({ lang, children }: { lang: Lang; children: ReactNode }) {
+  const value = useMemo<I18nValue>(() => {
+    const table = tables[lang] ?? zh
+    return {
+      lang,
+      locale: lang === 'en' ? 'en-US' : 'zh-CN',
+      t: (key, vars) => {
+        let text = table[key] ?? zh[key] ?? key
+        if (vars) {
+          for (const [k, v] of Object.entries(vars)) text = text.split(`{${k}}`).join(String(v))
+        }
+        return text
+      },
+    }
+  }, [lang])
+
+  return <I18nContext.Provider value={value}>{children}</I18nContext.Provider>
+}
+
+export const useI18n = () => useContext(I18nContext)

@@ -50,11 +50,16 @@ pub struct Settings {
     /// 私有仓库的访问令牌 / 密码
     #[serde(default)]
     pub git_token: String,
+    /// 界面语言：zh / en
+    #[serde(default = "default_language")]
+    pub language: String,
 }
 
 fn default_theme() -> String { "paper".into() }
 fn default_density() -> String { "comfortable".into() }
 fn default_interval() -> i64 { 15 }
+fn default_language() -> String { "zh".to_string() }
+
 fn default_branch() -> String { "main".into() }
 
 impl Default for Settings {
@@ -68,6 +73,7 @@ impl Default for Settings {
             branch: default_branch(),
             git_user: String::new(),
             git_token: String::new(),
+            language: default_language(),
         }
     }
 }
