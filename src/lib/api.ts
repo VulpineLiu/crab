@@ -1,4 +1,5 @@
 import { invoke as tauriInvoke } from '@tauri-apps/api/core'
+import { extractTags, mergeTags } from '@/lib/tags'
 
 export interface Note {
   id: string
@@ -70,14 +71,6 @@ export const isTauri = '__TAURI_INTERNALS__' in window
 const KEY = 'crab-preview-v1'
 const now = () => new Date().toISOString()
 const uid = () => Math.random().toString(36).slice(2, 10) + Date.now().toString(36).slice(-4)
-
-export function extractTags(content: string): string[] {
-  const found = new Set<string>()
-  const re = /(?:^|\s)#([\p{L}\p{N}_/\-]+)/gu
-  let m: RegExpExecArray | null
-  while ((m = re.exec(content))) found.add(m[1])
-  return [...found]
-}
 
 function wordCount(text: string) {
   return (text.match(/[\p{L}\p{N}]+/gu) || []).length
@@ -194,8 +187,10 @@ function mockInvoke(cmd: string, args: any = {}): Promise<any> {
         Object.assign(n, args.patch, {
           updated_at: now(),
           word_count: wordCount(args.patch.content ?? n.content),
-          // 标签是独立元数据：显式传入就用传入的，否则从正文推导
-          tags: hasTags ? (args.patch.tags as string[]) : extractTags(args.patch.content ?? n.content),
+          // 标签是独立元数据：显式传入就用传入的，否则保留已有标签并并入正文里的 #标签
+          tags: hasTags
+            ? (args.patch.tags as string[])
+            : mergeTags(n.tags, extractTags(args.patch.content ?? n.content)),
         })
         n.title = titleOf(n.content)
         save(); return n

@@ -37,6 +37,7 @@ pub fn run() {
     let _ = std::fs::create_dir_all(dir.join("assets"));
     let db = Db::open(&dir.join("crab.db")).expect("无法打开 Crab 数据库");
     let _ = db.seed_tags();
+    let _ = db.backfill_content_tags();
 
     tauri::Builder::default()
         .manage(AppState { db, data_dir: dir })

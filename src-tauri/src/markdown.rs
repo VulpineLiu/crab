@@ -2,8 +2,10 @@ use crate::models::{Frontmatter, Heading, Note};
 use anyhow::{anyhow, Result};
 use regex::Regex;
 
+/// 正文里的 #标签。
+/// 边界：行首、空白，或中文/中文标点之后（中文写作常不留空格，`正文#标签` 也要能认出来）。
 pub fn extract_tags(content: &str) -> Vec<String> {
-    let re = match Regex::new(r"(?:^|\s)#([\p{L}\p{N}_/\-]+)") {
+    let re = match Regex::new(r"(?:^|[\s\p{Han}，。、；：！？（）【】《》「」『』·…—])#([\p{L}\p{N}_/\-]+)") {
         Ok(r) => r,
         Err(_) => return Vec::new(),
     };

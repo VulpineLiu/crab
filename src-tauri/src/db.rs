@@ -15,6 +15,23 @@ const TAG_COLORS: [&str; 8] = [
     "#c2412d", "#a87f0c", "#2b7a78", "#b0567a",
 ];
 
+fn tag_color(name: &str) -> &'static str {
+    TAG_COLORS[name.chars().fold(0usize, |a, c| a.wrapping_add(c as usize)) % TAG_COLORS.len()]
+}
+
+/// 保证标签表里有这些名字（正文里手打的标签也要能在侧边栏看到）
+fn ensure_tag_rows(conn: &rusqlite::Connection, names: &[String]) -> Result<()> {
+    for name in names {
+        let clean = name.trim();
+        if clean.is_empty() { continue; }
+        conn.execute(
+            "INSERT OR IGNORE INTO tags(name,icon,pinned,color) VALUES(?1,'',0,?2)",
+            params![clean, tag_color(clean)],
+        )?;
+    }
+    Ok(())
+}
+
 #[derive(Debug, Deserialize, Default)]
 struct NotePatch {
     title: Option<String>,
@@ -134,6 +151,7 @@ impl Db {
             params![n.id, n.title, n.content, serde_json::to_string(&n.tags)?, n.pinned as i64,
                 n.archived as i64, n.trashed as i64, n.created_at, n.updated_at, n.device_id, n.word_count],
         )?;
+        ensure_tag_rows(&conn, &n.tags)?;
         Ok(())
     }
 
@@ -151,7 +169,15 @@ impl Db {
         note.title = title_of(&note.content);
         note.tags = match explicit_tags {
             Some(t) => t,
-            None => extract_tags(&note.content),
+            None => {
+                // 只改了正文：保留标签栏里手动加过的标签，再并入正文里新出现的 #tag。
+                // 直接用正文重新推导会把「标签栏加的、正文里没写」的标签冲掉。
+                let mut merged = note.tags.clone();
+                for t in extract_tags(&note.content) {
+                    if !merged.iter().any(|x| x == &t) { merged.push(t); }
+                }
+                merged
+            }
         };
         note.word_count = word_count(&note.content);
         note.updated_at = Utc::now().to_rfc3339();
@@ -161,6 +187,8 @@ impl Db {
             params![id, note.title, note.content, serde_json::to_string(&note.tags)?, note.pinned as i64,
                 note.archived as i64, note.trashed as i64, note.updated_at, note.word_count],
         )?;
+        // 正文里写出来的标签也要出现在侧边栏标签列表里
+        ensure_tag_rows(&conn, &note.tags)?;
         Ok(note)
     }
 
@@ -216,7 +244,7 @@ impl Db {
         if clean.chars().any(|c| c.is_whitespace()) {
             return Err(anyhow!("标签名不能包含空格"));
         }
-        let color = TAG_COLORS[clean.chars().fold(0usize, |a, c| a.wrapping_add(c as usize)) % TAG_COLORS.len()];
+        let color = tag_color(clean);
         {
             let conn = self.conn()?;
             conn.execute(
@@ -290,6 +318,26 @@ impl Db {
         Ok(())
     }
 
+    /// 一次性把正文里写到的 #标签 并入已保存的标签（只增不减），
+    /// 让老笔记的标签栏、笔记列表、侧边栏标签立刻和正文一致。
+    pub fn backfill_content_tags(&self) -> Result<()> {
+        if self.state_get("tags_backfill")?.is_some() { return Ok(()); }
+        for mut n in self.all_notes()? {
+            let mut changed = false;
+            for t in extract_tags(&n.content) {
+                if !n.tags.iter().any(|x| x == &t) { n.tags.push(t); changed = true; }
+            }
+            if !changed { continue; }
+            let conn = self.conn()?;
+            // 不动 updated_at：这只是一次本地补全，不该让同步误以为内容有更新
+            conn.execute("UPDATE notes SET tags=?2 WHERE id=?1",
+                params![n.id, serde_json::to_string(&n.tags)?])?;
+            ensure_tag_rows(&conn, &n.tags)?;
+        }
+        self.state_set("tags_backfill", "1")?;
+        Ok(())
+    }
+
     pub fn seed_tags(&self) -> Result<()> {
         let conn = self.conn()?;
         let count: i64 = conn.query_row("SELECT COUNT(*) FROM tags", [], |r| r.get(0))?;
@@ -354,6 +402,7 @@ impl Db {
             conn.execute("UPDATE notes SET title=?2,content=?3,tags=?4,pinned=?5,archived=?6,trashed=?7,updated_at=?8,device_id=?9,word_count=?10 WHERE id=?1",
                 params![n.id, n.title, n.content, serde_json::to_string(&n.tags)?, n.pinned as i64,
                     n.archived as i64, n.trashed as i64, n.updated_at, n.device_id, n.word_count])?;
+            ensure_tag_rows(&conn, &n.tags)?;
             return Ok(true);
         }
         let now = Utc::now().to_rfc3339();
@@ -417,4 +466,43 @@ pub fn device_id() -> String {
 
 fn hostname() -> String {
     std::env::var("COMPUTERNAME").or_else(|_| std::env::var("HOSTNAME")).unwrap_or_else(|_| "crab".into())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn temp_db() -> Db {
+        let path = std::env::temp_dir().join(format!("crab-db-test-{}.db", Uuid::new_v4()));
+        Db::open(&path).unwrap()
+    }
+
+    /// 只改正文时，标签栏里手动加的标签不能被正文重新推导冲掉；
+    /// 正文里新写的 #标签 要自动并进来，并且登记到标签表（侧边栏能看到）
+    #[test]
+    fn content_edit_keeps_manual_tags_and_picks_up_inline_tags() {
+        let db = temp_db();
+        let note = db.create_note().unwrap();
+        db.update_note(&note.id, serde_json::json!({ "tags": ["手动"] })).unwrap();
+
+        let saved = db.update_note(&note.id, serde_json::json!({
+            "content": "# 标题\n\n正文里写一个#中文标签，再写一个 #inline\n"
+        })).unwrap();
+        assert!(saved.tags.iter().any(|t| t == "手动"), "手动标签被冲掉了：{:?}", saved.tags);
+        assert!(saved.tags.iter().any(|t| t == "中文标签"), "中文紧邻的标签没认出来：{:?}", saved.tags);
+        assert!(saved.tags.iter().any(|t| t == "inline"), "普通标签没认出来：{:?}", saved.tags);
+
+        let names: Vec<String> = db.list_tags().unwrap().into_iter().map(|t| t.name).collect();
+        assert!(names.contains(&"中文标签".to_string()), "标签表里没有登记正文标签：{:?}", names);
+    }
+
+    /// 显式传入标签（标签栏增删）时以传入为准
+    #[test]
+    fn explicit_tags_win_over_content() {
+        let db = temp_db();
+        let note = db.create_note().unwrap();
+        db.update_note(&note.id, serde_json::json!({ "content": "# t\n\n#old\n" })).unwrap();
+        let saved = db.update_note(&note.id, serde_json::json!({ "tags": ["new"] })).unwrap();
+        assert_eq!(saved.tags, vec!["new".to_string()]);
+    }
 }

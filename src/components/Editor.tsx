@@ -6,6 +6,7 @@ import { commands, type Heading, type Note } from '@/lib/api'
 import { copyImageToClipboard, extFromMime, readFileAsDataUrl } from '@/lib/assets'
 import { useI18n, type TKey } from '@/lib/i18n'
 import { renderMarkdown } from '@/lib/markdown'
+import { extractTags, mergeTags } from '@/lib/tags'
 import 'highlight.js/styles/github.css'
 
 interface Props {
@@ -60,6 +61,13 @@ export function Editor({ note, headings, onUpdate, onTogglePin, onToggleArchive,
   useEffect(() => { setView('split') }, [note?.id])
 
   const html = useMemo(() => renderMarkdown(note?.content || ''), [note?.content])
+
+  // 标签行 = 已保存的标签 ∪ 正文里写到的 #标签。
+  // 正文改了但还没保存、或旧笔记正文里有标签而元数据是空的，都要能立刻看到。
+  const shownTags = useMemo(
+    () => mergeTags(note?.tags ?? [], extractTags(note?.content ?? '')),
+    [note?.tags, note?.content],
+  )
 
   // 正文或视图变化后，图片上的浮动工具条失效，避免停留在错误位置
   useEffect(() => { setPicked(null) }, [html, view, note?.id])
@@ -308,7 +316,7 @@ export function Editor({ note, headings, onUpdate, onTogglePin, onToggleArchive,
           title={showOutline ? t('editor.hideOutline') : t('editor.showOutline')}
           aria-pressed={showOutline}
         >
-          <Icon name="text-align-start" size={15} />
+          <Icon name="outline" size={15} />
         </button>
         {(['edit', 'split', 'preview'] as ViewMode[]).map((m) => (
           <button key={m} className={`icon-btn ${view === m ? 'active' : ''}`} onClick={() => setView(m)} title={t(`editor.mode.${m}` as TKey)}>
@@ -319,7 +327,7 @@ export function Editor({ note, headings, onUpdate, onTogglePin, onToggleArchive,
 
       <div className="tag-row">
         <Icon name="tag" size={14} />
-        {note.tags.map((tag) => (
+        {shownTags.map((tag) => (
           <span key={tag} className="tag-chip">#{tag}<button onClick={() => onRemoveTag(tag)} title={t('editor.removeTag')}>×</button></span>
         ))}
         <Input

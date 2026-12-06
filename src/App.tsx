@@ -7,6 +7,7 @@ import { SettingsDialog } from '@/components/SettingsDialog'
 import { I18nProvider, useI18n, type Lang } from '@/lib/i18n'
 import { setAssetRoot } from '@/lib/assets'
 import { commands, type Heading, type Note, type NoteFilter, type Settings, type SyncStatus, type Tag } from '@/lib/api'
+import { extractTags, mergeTags, stripTag } from '@/lib/tags'
 
 const defaultSettings: Settings = {
   theme: 'paper',
@@ -19,8 +20,6 @@ const defaultSettings: Settings = {
   git_token: '',
   language: 'zh',
 }
-
-const escapeRegExp = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
 
 function Workspace({ onLanguageChange }: { onLanguageChange: (lang: Lang) => void }) {
   const { t } = useI18n()
@@ -123,7 +122,16 @@ function Workspace({ onLanguageChange }: { onLanguageChange: (lang: Lang) => voi
 
   const onUpdate = (patch: Partial<Note>) => {
     if (!note) return
-    setNote((prev) => (prev ? { ...prev, ...patch } : prev))
+    setNote((prev) => {
+      if (!prev) return prev
+      const next = { ...prev, ...patch }
+      // 改正文时立刻把正文里新出现的 #标签 并进标签栏，不等后端返回，
+      // 否则要等一次保存往返，标签看起来「不更新」
+      if (patch.content !== undefined && patch.tags === undefined) {
+        next.tags = mergeTags(prev.tags, extractTags(patch.content))
+      }
+      return next
+    })
     Object.assign(pending.current, patch)
     if (timer.current) window.clearTimeout(timer.current)
     timer.current = window.setTimeout(async () => {
@@ -283,18 +291,18 @@ function Workspace({ onLanguageChange }: { onLanguageChange: (lang: Lang) => voi
           onAddTag={(tag) => {
             if (!note) return
             const clean = tag.replace(/^#/, '').trim()
-            if (!clean || note.tags.includes(clean)) return
-            onUpdate({ tags: [...note.tags, clean] })
+            const existing = mergeTags(note.tags, extractTags(note.content))
+            if (!clean || existing.includes(clean)) return
+            onUpdate({ tags: [...existing, clean] })
             notify(t('toast.tagAdded', { tag: clean }))
           }}
           onRemoveTag={(tag) => {
             if (!note) return
             const nextTags = note.tags.filter((x) => x !== tag)
             // 正文里如果手打过 #tag，一并清掉，否则下次编辑正文会被重新推导回来
-            const inline = new RegExp(`(^|\\s)#${escapeRegExp(tag)}(?=\\s|$)`, 'g')
-            if (inline.test(note.content)) {
-              const nextContent = note.content.replace(new RegExp(`(^|\\s)#${escapeRegExp(tag)}(?=\\s|$)`, 'g'), '$1').replace(/[ \t]+$/gm, '').trimEnd()
-              onUpdate({ tags: nextTags, content: nextContent })
+            const stripped = stripTag(note.content, tag)
+            if (stripped.removed) {
+              onUpdate({ tags: nextTags, content: stripped.content })
             } else {
               onUpdate({ tags: nextTags })
             }

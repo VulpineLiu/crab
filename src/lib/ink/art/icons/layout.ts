@@ -147,6 +147,15 @@ export const layout = defineIcons({
       ['s', 'M3.5 18.3 L15.1 17.8', 1.25],
     ],
   },
+  outline: {
+    tags: ['toc', 'headings', 'sections', 'contents', 'tree', '目录', '大纲'],
+    grid: 24,
+    parts: [
+      ['s', 'M5.2 4.8 L5.2 19.2', 1.05],
+      ['s', 'M5.2 7 L8.2 7 M5.2 12 L8.2 12 M5.2 17 L8.2 17'],
+      ['s', 'M10.6 6.9 L19.8 6.7 M10.6 11.9 L18 11.7 M10.6 16.9 L16.2 16.7', 1.1],
+    ],
+  },
   list: {
     tags: ['bullets', 'items', 'rows'],
     rtl: 'flip',
