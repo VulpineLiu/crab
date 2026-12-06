@@ -93,18 +93,18 @@ pub fn update_settings(state: State<'_, AppState>, patch: Value) -> Result<Setti
     state.db.update_settings(patch).map_err(|e| e.to_string())
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn sync_status(state: State<'_, AppState>) -> Result<SyncStatus, String> {
     let settings = state.db.settings().map_err(|e| e.to_string())?;
     sync::status(&state.db, &settings).map_err(|e| e.to_string())
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn configure_sync(state: State<'_, AppState>, config: SyncConfig) -> Result<SyncStatus, String> {
     sync::configure(&state.db, &config, &state.data_dir).map_err(|e| e.to_string())
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn sync_now(state: State<'_, AppState>) -> Result<SyncStatus, String> {
     let settings = state.db.settings().map_err(|e| e.to_string())?;
     sync::sync_now(&state.db, &settings, &state.data_dir).map_err(|e| e.to_string())
@@ -120,7 +120,7 @@ pub fn resolve_conflict(state: State<'_, AppState>, id: String, keep: String) ->
     state.db.resolve_conflict(&id, &keep).map_err(|e| e.to_string())
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn export_note(app: tauri::AppHandle, state: State<'_, AppState>, id: String, format: String) -> Result<String, String> {
     let note = state.db.get_note(&id).map_err(|e| e.to_string())?.ok_or("笔记不存在")?;
     let base = app.path().document_dir().map_err(|e| e.to_string())?.join("Crab Exports");
@@ -172,13 +172,13 @@ pub fn app_version() -> String {
     crate::updater::current_version()
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn check_update(state: State<'_, AppState>) -> Result<UpdateInfo, String> {
     let settings = state.db.settings().map_err(|e| e.to_string())?;
     crate::updater::check(&settings, &state.data_dir).map_err(|e| e.to_string())
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn install_update(app: tauri::AppHandle, state: State<'_, AppState>, asset: String) -> Result<String, String> {
     let settings = state.db.settings().map_err(|e| e.to_string())?;
     let path = crate::updater::asset_path(&settings, &state.data_dir, &asset).map_err(|e| e.to_string())?;

@@ -93,14 +93,18 @@ button, input, textarea { font-family: inherit; }
 .brand { display: flex; align-items: center; gap: 10px; padding: 0 8px 14px; }
 .sidebar.collapsed .brand { justify-content: center; padding-inline: 0; gap: 0; }
 .brand-mark {
-  width: 36px; height: 36px; display: grid; place-items: center; overflow: hidden;
-  border-radius: 10px; transform: rotate(-4deg);
+  width: 36px; height: 36px; flex: none;
+  display: flex; align-items: center; justify-content: center; overflow: hidden;
+  border-radius: 10px; transform: none;
   box-shadow: 2px 2px 0 color-mix(in srgb, var(--ll-ink) 70%, transparent);
   border: 0; padding: 0; background: transparent;
 }
 .brand-mark.as-button { cursor: pointer; }
-.brand-mark.as-button:hover { transform: rotate(0deg) scale(1.04); }
-.brand-mark img { width: 100%; height: 100%; display: block; border-radius: 10px; }
+.brand-mark.as-button:hover { transform: scale(1.04); }
+.brand-mark img {
+  width: 100%; height: 100%; display: block;
+  object-fit: contain; object-position: center; border-radius: 10px;
+}
 .brand-name { font-size: 22px; font-weight: 700; letter-spacing: .02em; }
 .brand-sub { font-size: 11px; color: var(--ll-ink-muted); margin-top: -4px; }
 
@@ -161,8 +165,9 @@ button, input, textarea { font-family: inherit; }
 
 /* 简要视图：只留标题与时间 */
 .list-actions { display: flex; align-items: center; gap: 2px; }
-.view-toggle { min-width: 0; height: 26px; padding: 0 8px; font-size: 11px; color: var(--ll-ink-muted); }
-.view-toggle.on { color: var(--ll-ink); font-weight: 700; }
+.view-toggle { min-width: 26px; width: 26px; height: 26px; padding: 0; justify-content: center; color: var(--ll-ink-muted); }
+.view-toggle:hover { color: var(--ll-ink); }
+.view-toggle.on { color: var(--ll-ink); }
 .list-scroll.dense { padding: 6px; }
 .note-card.dense {
   display: flex; align-items: center; gap: 10px;

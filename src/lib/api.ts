@@ -52,6 +52,8 @@ export interface Settings {
   sync_interval: number
   repo_url: string
   branch: string
+  git_user: string
+  git_token: string
 }
 
 export type NoteFilter =
@@ -116,6 +118,8 @@ const defaultSettings: Settings = {
   sync_interval: 15,
   repo_url: '',
   branch: 'main',
+  git_user: '',
+  git_token: '',
 }
 
 interface MockStore {

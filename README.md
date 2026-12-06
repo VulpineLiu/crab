@@ -63,7 +63,11 @@ npx tauri icon .tmp/crab-icon.png
 
 工作原理：笔记被导出为带 frontmatter 的 Markdown 文件（`crab_id`、`crab_updated`、`crab_device` 等），提交到你的仓库。同步时先拉取远端、按时间戳合并，再把本地权威库重新生成文件并提交。双方同时修改时保留冲突副本，不丢数据。
 
-> 同步目录由程序管理，请不要手动编辑。HTTPS 建议配合 Git 凭证管理器，SSH 建议配置 SSH key。
+> 同步目录由程序管理，请不要手动编辑。
+
+**私有仓库需要凭据**：设置里有「仓库账号 / 访问令牌」两个可选输入框，填了就会自动注入 HTTPS 地址，
+不必配置系统级 git 凭据（凭据只存本机数据库，不会写进笔记仓库）。留空则回退到系统 Git 凭据管理器
+（Windows Credential Manager / macOS Keychain）。SSH 地址仍走本机 SSH key。
 
 ## 分支约定
 
@@ -93,9 +97,10 @@ node scripts/release.mjs --skip-build             # 只上传已构建产物
 }
 ```
 
-客户端在「设置 → 版本与更新」里点「检查更新」时，会用同一套 git 通道拉取 `release` 分支，
-读取 `latest.json` 比较版本号；发现新版本即可直接下载并启动安装程序（安装前请保存工作）。
-升级不走第三方服务器，只要仓库能访问就能升级。
+客户端在「设置 → 版本与更新」里点「检查更新」时，固定从官方仓库
+`https://git.unissense.tech/mula/nex_crab.git` 的 `release` 分支拉取 `latest.json` 比较版本号
+——**与用户自己的笔记同步仓库无关**，改了同步地址也不影响升级；发现新版本即可直接下载并启动安装程序
+（安装前请保存工作）。升级不走第三方服务器，只要该仓库能访问就能升级。
 
 ## 快捷键
 

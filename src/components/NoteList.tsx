@@ -57,9 +57,10 @@ export function NoteList({ notes, filter, query, onQuery, selectedId, onSelect, 
               className={`icon-btn plain view-toggle ${dense ? 'on' : ''}`}
               onClick={onToggleDense}
               title={dense ? '切换到详细视图' : '切换到简要视图'}
+              aria-label={dense ? '切换到详细视图' : '切换到简要视图'}
               aria-pressed={dense}
             >
-              {dense ? '详细' : '简要'}
+              <Icon name={dense ? 'layout-dashboard' : 'list-filter'} size={15} />
             </button>
             <button className="icon-btn plain" onClick={onNew} title="新建笔记"><Icon name="plus" size={15} /></button>
           </div>

@@ -15,7 +15,7 @@ export default function App() {
   const [note, setNote] = useState<Note | null>(null)
   const [headings, setHeadings] = useState<Heading[]>([])
   const [tags, setTags] = useState<Tag[]>([])
-  const [settings, setSettings] = useState<Settings>({ theme: 'paper', density: 'comfortable', auto_sync: false, sync_interval: 15, repo_url: '', branch: 'main' })
+  const [settings, setSettings] = useState<Settings>({ theme: 'paper', density: 'comfortable', auto_sync: false, sync_interval: 15, repo_url: '', branch: 'main', git_user: '', git_token: '' })
   const [sync, setSync] = useState<SyncStatus>({ configured: false, repo: '', last_sync: null, pending: 0, error: null, running: false })
   const [collapsed, setCollapsed] = useState(false)
   const [dense, setDense] = useState<boolean>(() => {
@@ -103,7 +103,7 @@ export default function App() {
   const saveSettings = async (patch: Partial<Settings>) => {
     const next = await commands.updateSettings(patch)
     setSettings(next)
-    if (patch.repo_url !== undefined || patch.branch !== undefined) {
+    if (patch.repo_url !== undefined || patch.branch !== undefined || patch.git_user !== undefined || patch.git_token !== undefined) {
       const s = await commands.configureSync({ repo_url: next.repo_url, branch: next.branch })
       setSync(s)
     }

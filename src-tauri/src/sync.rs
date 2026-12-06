@@ -127,33 +127,34 @@ fn log_git(dir: Option<&Path>, program: &str, args: &[&str], out: &std::process:
 }
 
 pub(crate) fn run_git(dir: Option<&Path>, args: &[&str]) -> Result<String> {
-    let mut program = git_program();
-    let mut out = spawn_git(&program, dir, args)?;
-    log_git(dir, &program, args, &out);
-    // 极端情况下（PATH 里是残破的 git 包装器）进程会静默失败，换一个 git 再试一次
-    if !out.status.success()
-        && out.stdout.is_empty()
-        && out.stderr.is_empty()
-    {
+    let mut last: Option<std::process::Output> = None;
+    for attempt in 0..3u64 {
+        let program = git_program();
+        let out = spawn_git(&program, dir, args)?;
+        log_git(dir, &program, args, &out);
+        if out.status.success() {
+            return Ok(String::from_utf8_lossy(&out.stdout).trim().to_string());
+        }
+        // 偶发的进程启动失败（Windows 上被杀软拦截等）表现为退出码 5 且无任何输出，重试即可恢复
+        let transient = out.stdout.is_empty()
+            && out.stderr.is_empty()
+            && matches!(out.status.code(), None | Some(5));
+        last = Some(out);
+        if !transient { break; }
         forget_git();
-        let retry_program = git_program();
-        if retry_program != program {
-            program = retry_program;
-            out = spawn_git(&program, dir, args)?;
-            log_git(dir, &program, args, &out);
+        if attempt < 2 {
+            std::thread::sleep(std::time::Duration::from_millis(160 * (attempt + 1)));
         }
     }
-    if !out.status.success() {
-        let err = String::from_utf8_lossy(&out.stderr).trim().to_string();
-        let detail = if err.is_empty() {
-            let code = out.status.code().map(|c| c.to_string()).unwrap_or_else(|| "未知".into());
-            format!("退出码 {}（{} 无输出）", code, program)
-        } else {
-            err
-        };
-        return Err(anyhow!("git {} 失败：{}", args.first().copied().unwrap_or(""), detail));
-    }
-    Ok(String::from_utf8_lossy(&out.stdout).trim().to_string())
+    let out = last.expect("run_git 至少执行一次");
+    let err = String::from_utf8_lossy(&out.stderr).trim().to_string();
+    let detail = if err.is_empty() {
+        let code = out.status.code().map(|c| c.to_string()).unwrap_or_else(|| "未知".into());
+        format!("退出码 {}（无输出）", code)
+    } else {
+        err
+    };
+    Err(anyhow!("git {} 失败：{}", args.first().copied().unwrap_or(""), detail))
 }
 
 pub(crate) fn try_git(dir: Option<&Path>, args: &[&str]) -> bool {
@@ -195,9 +196,40 @@ pub fn configure(db: &Db, config: &SyncConfig, data_dir: &Path) -> Result<SyncSt
         "branch": config.branch.clone().unwrap_or_else(|| "main".to_string()),
     }))?;
     if !config.repo_url.trim().is_empty() {
-        ensure_repo(&sync_dir(data_dir), &config.repo_url, &settings.branch)?;
+        let auth = auth_url(&config.repo_url, &settings);
+        ensure_repo(&sync_dir(data_dir), &auth, &settings.branch)?;
     }
     status(db, &settings)
+}
+
+/// 对 URL 的用户信息做百分号编码（令牌里常有 @ : / 等字符）
+fn pct(s: &str) -> String {
+    let mut out = String::new();
+    for b in s.bytes() {
+        match b {
+            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'.' | b'_' | b'~' => out.push(b as char),
+            _ => out.push_str(&format!("%{:02X}", b)),
+        }
+    }
+    out
+}
+
+/// 把设置里的账号 / 令牌注入 HTTPS 地址；留空或非 HTTPS（如 SSH、本地路径）时原样返回。
+/// 这样私有仓库无需依赖系统级 git 凭据配置即可同步。
+pub(crate) fn auth_url(url: &str, settings: &Settings) -> String {
+    let user = settings.git_user.trim();
+    let token = settings.git_token.trim();
+    if user.is_empty() || token.is_empty() {
+        return url.to_string();
+    }
+    let rest = match url.trim().strip_prefix("https://") {
+        Some(r) => r,
+        None => return url.to_string(),
+    };
+    if rest.contains('@') {
+        return url.to_string();
+    }
+    format!("https://{}:{}@{}", pct(user), pct(token), rest)
 }
 
 fn ensure_repo(dir: &Path, url: &str, branch: &str) -> Result<()> {
@@ -282,7 +314,8 @@ pub fn sync_now(db: &Db, settings: &Settings, data_dir: &Path) -> Result<SyncSta
 
     let dir = sync_dir(data_dir);
     let branch = if settings.branch.trim().is_empty() { "main" } else { &settings.branch };
-    ensure_repo(&dir, &settings.repo_url, branch)?;
+    let auth = auth_url(&settings.repo_url, settings);
+    ensure_repo(&dir, &auth, branch)?;
     ensure_identity(&dir);
 
     // 拉取远端：同步目录是可再生的缓存，直接对齐远端，本地权威数据在 SQLite

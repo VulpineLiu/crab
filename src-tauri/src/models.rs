@@ -44,6 +44,12 @@ pub struct Settings {
     pub repo_url: String,
     #[serde(default = "default_branch")]
     pub branch: String,
+    /// 私有仓库的用户名（留空则交给系统 git 凭据管理器）
+    #[serde(default)]
+    pub git_user: String,
+    /// 私有仓库的访问令牌 / 密码
+    #[serde(default)]
+    pub git_token: String,
 }
 
 fn default_theme() -> String { "paper".into() }
@@ -60,6 +66,8 @@ impl Default for Settings {
             sync_interval: default_interval(),
             repo_url: String::new(),
             branch: default_branch(),
+            git_user: String::new(),
+            git_token: String::new(),
         }
     }
 }

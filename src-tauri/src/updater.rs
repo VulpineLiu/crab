@@ -2,13 +2,16 @@
 //! 客户端用同一套 git 通道拉取，无需额外的发布服务器。
 
 use crate::models::{Settings, UpdateInfo};
-use crate::sync::{run_git, try_git};
+use crate::sync::{auth_url, run_git, try_git};
 use anyhow::{anyhow, Result};
 use serde::Deserialize;
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
 const RELEASE_BRANCH: &str = "release";
+
+/// 升级来源固定为官方仓库，与用户自己的笔记同步仓库无关
+pub const RELEASE_REPO: &str = "https://git.unissense.tech/mula/nex_crab.git";
 
 #[derive(Debug, Deserialize)]
 struct Manifest {
@@ -80,11 +83,8 @@ fn refresh(dir: &Path, url: &str) -> Result<()> {
 
 pub fn check(settings: &Settings, data_dir: &Path) -> Result<UpdateInfo> {
     let current = current_version();
-    if settings.repo_url.trim().is_empty() {
-        return Err(anyhow!("请先在设置中填写 Git 仓库地址"));
-    }
     let dir = update_dir(data_dir);
-    refresh(&dir, settings.repo_url.trim())
+    refresh(&dir, &auth_url(RELEASE_REPO, settings))
         .map_err(|e| anyhow!("无法读取 release 分支：{}", e))?;
 
     let raw = std::fs::read_to_string(dir.join("latest.json"))
@@ -120,7 +120,7 @@ pub fn asset_path(settings: &Settings, data_dir: &Path, file: &str) -> Result<Pa
     }
     let dir = update_dir(data_dir);
     if !dir.join(".git").exists() {
-        refresh(&dir, settings.repo_url.trim())?;
+        refresh(&dir, &auth_url(RELEASE_REPO, settings))?;
     }
     let path = dir.join(file);
     if !path.exists() {

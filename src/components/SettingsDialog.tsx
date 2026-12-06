@@ -106,6 +106,30 @@ export function SettingsDialog({ open, onOpenChange, settings, onSave, sync, onS
               </p>
             </div>
             <div>
+              <label className="field-label">仓库账号（可选）</label>
+              <Input
+                className="field-input"
+                value={draft.git_user}
+                onChange={(e) => setDraft({ ...draft, git_user: e.target.value })}
+                placeholder="GitHub / Gitea 用户名"
+                autoComplete="off"
+              />
+            </div>
+            <div>
+              <label className="field-label">访问令牌 / 密码（可选）</label>
+              <Input
+                className="field-input"
+                type="password"
+                value={draft.git_token}
+                onChange={(e) => setDraft({ ...draft, git_token: e.target.value })}
+                placeholder="Personal Access Token"
+                autoComplete="off"
+              />
+              <p style={{ fontSize: 11, color: 'var(--ll-ink-muted)', margin: '6px 0 0' }}>
+                私有仓库才需要填写；留空时交给系统 Git 凭据管理器。凭据只存在本机数据库，不会写进笔记仓库。
+              </p>
+            </div>
+            <div>
               <label className="field-label">分支</label>
               <Input className="field-input" value={draft.branch} onChange={(e) => setDraft({ ...draft, branch: e.target.value })} placeholder="main" />
             </div>
@@ -148,7 +172,7 @@ export function SettingsDialog({ open, onOpenChange, settings, onSave, sync, onS
               )}
               {updateError && <p style={{ fontSize: 11, color: 'var(--ll-red)', margin: '6px 0 0' }}>{updateError}</p>}
               <p style={{ fontSize: 11, color: 'var(--ll-ink-muted)', margin: '6px 0 0' }}>
-                安装包与 latest.json 清单放在仓库的 <code>release</code> 分支，客户端直接读取该分支获取升级。
+                升级固定从官方仓库的 <code>release</code> 分支读取，与上面的同步仓库无关。
               </p>
             </div>
           </div>
