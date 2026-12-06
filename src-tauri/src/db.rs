@@ -9,6 +9,12 @@ use uuid::Uuid;
 
 pub struct Db(pub Mutex<Connection>);
 
+/// 新标签的取色盘：按名字散列取色，同名标签颜色始终一致
+const TAG_COLORS: [&str; 8] = [
+    "#df6b3c", "#2c4f9e", "#3b7a4b", "#8f6fd6",
+    "#c2412d", "#a87f0c", "#2b7a78", "#b0567a",
+];
+
 #[derive(Debug, Deserialize, Default)]
 struct NotePatch {
     title: Option<String>,
@@ -203,27 +209,60 @@ impl Db {
         rows.collect::<rusqlite::Result<Vec<_>>>().map_err(Into::into)
     }
 
+    /// 新建标签（标签是独立元数据，可以没有笔记就存在）
+    pub fn create_tag(&self, name: &str) -> Result<Option<Tag>> {
+        let clean = name.trim().trim_start_matches('#').trim();
+        if clean.is_empty() { return Ok(None); }
+        if clean.chars().any(|c| c.is_whitespace()) {
+            return Err(anyhow!("标签名不能包含空格"));
+        }
+        let color = TAG_COLORS[clean.chars().fold(0usize, |a, c| a.wrapping_add(c as usize)) % TAG_COLORS.len()];
+        {
+            let conn = self.conn()?;
+            conn.execute(
+                "INSERT OR IGNORE INTO tags(name,icon,pinned,color) VALUES(?1,'',0,?2)",
+                params![clean, color],
+            )?;
+        }
+        self.list_tags()?.into_iter().find(|t| t.name == clean).map(Ok).transpose()
+    }
+
     pub fn update_tag(&self, name: &str, patch: serde_json::Value) -> Result<Option<Tag>> {
         let p: TagPatch = serde_json::from_value(patch)?;
-        let new_name = p.name.clone().unwrap_or_else(|| name.to_string());
+        let new_name = p.name.clone().unwrap_or_else(|| name.to_string()).trim().trim_start_matches('#').to_string();
         {
             let conn = self.conn()?;
             let exists: i64 = conn.query_row("SELECT COUNT(*) FROM tags WHERE name=?1", [name], |r| r.get(0))?;
             if exists == 0 { return Ok(None); }
         }
-        if new_name != name {
+        if !new_name.is_empty() && new_name != name {
             let re = regex::Regex::new(&format!(r"(^|\s)#{}", regex::escape(name)))?;
             let replacement = format!("$1#{}", new_name);
-            let notes = self.all_notes()?;
-            for mut n in notes {
+            let prefix = format!("{}/", name);
+            // 只改「带着这个标签」的笔记：标签存在元数据里，不能靠正文重新推导，
+            // 否则会把同篇笔记里的其它标签一起冲掉
+            for mut n in self.all_notes()? {
+                let touched = n.tags.iter().any(|t| t == name || t.starts_with(&prefix));
+                if !touched { continue; }
+                n.tags = n.tags.iter().map(|t| {
+                    if t == name {
+                        new_name.clone()
+                    } else if let Some(rest) = t.strip_prefix(&prefix) {
+                        format!("{}/{}", new_name, rest)
+                    } else {
+                        t.clone()
+                    }
+                }).collect();
+                // 正文里手打过的 #旧标签 一并改名，避免下次编辑正文时旧标签复活
                 n.content = re.replace_all(&n.content, replacement.as_str()).to_string();
-                n.tags = extract_tags(&n.content);
                 n.updated_at = Utc::now().to_rfc3339();
                 let conn = self.conn()?;
                 conn.execute("UPDATE notes SET content=?2,tags=?3,updated_at=?4 WHERE id=?1",
                     params![n.id, n.content, serde_json::to_string(&n.tags)?, n.updated_at])?;
             }
             let conn = self.conn()?;
+            // 目标标签已存在时做合并，先删掉旧行避免主键冲突
+            conn.execute("DELETE FROM tags WHERE name=?1", params![new_name])?;
             conn.execute("UPDATE tags SET name=?2 WHERE name=?1", params![name, new_name])?;
         }
         let conn = self.conn()?;
@@ -235,11 +274,16 @@ impl Db {
 
     pub fn delete_tag(&self, name: &str) -> Result<()> {
         let re = regex::Regex::new(&format!(r"(?:^|\s)#{}", regex::escape(name)))?;
+        let prefix = format!("{}/", name);
         for mut n in self.all_notes()? {
+            let had = n.tags.iter().any(|t| t == name || t.starts_with(&prefix));
+            if !had && !re.is_match(&n.content) { continue; }
+            // 保留其它标签，只摘掉被删除的这个（含子标签）
+            n.tags.retain(|t| t != name && !t.starts_with(&prefix));
             n.content = re.replace_all(&n.content, "").to_string();
-            n.tags = extract_tags(&n.content);
             let conn = self.conn()?;
-            conn.execute("UPDATE notes SET content=?2,tags=?3 WHERE id=?1", params![n.id, n.content, serde_json::to_string(&n.tags)?])?;
+            conn.execute("UPDATE notes SET content=?2,tags=?3,updated_at=?4 WHERE id=?1",
+                params![n.id, n.content, serde_json::to_string(&n.tags)?, Utc::now().to_rfc3339()])?;
         }
         let conn = self.conn()?;
         conn.execute("DELETE FROM tags WHERE name=?1", [name])?;

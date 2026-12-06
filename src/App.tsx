@@ -5,6 +5,7 @@ import { NoteList } from '@/components/NoteList'
 import { Editor } from '@/components/Editor'
 import { SettingsDialog } from '@/components/SettingsDialog'
 import { I18nProvider, useI18n, type Lang } from '@/lib/i18n'
+import { setAssetRoot } from '@/lib/assets'
 import { commands, type Heading, type Note, type NoteFilter, type Settings, type SyncStatus, type Tag } from '@/lib/api'
 
 const defaultSettings: Settings = {
@@ -43,6 +44,7 @@ function Workspace({ onLanguageChange }: { onLanguageChange: (lang: Lang) => voi
   const pending = useRef<Partial<Note>>({})
   const timer = useRef<number | null>(null)
   const syncingRef = useRef(false)
+  const loadedId = useRef<string | null>(null)
 
   const notify = useCallback((msg: string) => {
     setToast(msg)
@@ -64,6 +66,7 @@ function Workspace({ onLanguageChange }: { onLanguageChange: (lang: Lang) => voi
       setTags(tagList)
       setSettings(loaded)
       setSync(status)
+      try { setAssetRoot(await commands.assetsRoot()) } catch { /* 浏览器预览没有本地资源目录 */ }
       await refreshNotes()
     })()
   }, [refreshNotes])
@@ -73,6 +76,15 @@ function Workspace({ onLanguageChange }: { onLanguageChange: (lang: Lang) => voi
   }, [settings.language, onLanguageChange])
 
   useEffect(() => {
+    // 切笔记前把上一篇还没落盘的改动先写掉，避免补丁串到下一篇
+    const prevId = loadedId.current
+    if (prevId && prevId !== selectedId && Object.keys(pending.current).length) {
+      const p = { ...pending.current }
+      pending.current = {}
+      if (timer.current) { window.clearTimeout(timer.current); timer.current = null }
+      void commands.updateNote(prevId, p)
+    }
+    loadedId.current = selectedId
     if (!selectedId) { setNote(null); setHeadings([]); return }
     void (async () => {
       const loaded = await commands.getNote(selectedId)
@@ -111,7 +123,7 @@ function Workspace({ onLanguageChange }: { onLanguageChange: (lang: Lang) => voi
 
   const onUpdate = (patch: Partial<Note>) => {
     if (!note) return
-    setNote({ ...note, ...patch })
+    setNote((prev) => (prev ? { ...prev, ...patch } : prev))
     Object.assign(pending.current, patch)
     if (timer.current) window.clearTimeout(timer.current)
     timer.current = window.setTimeout(async () => {
@@ -119,7 +131,15 @@ function Workspace({ onLanguageChange }: { onLanguageChange: (lang: Lang) => voi
       const p = { ...pending.current }
       pending.current = {}
       const saved = await commands.updateNote(id, p)
-      setNote((cur) => cur && cur.id === saved.id ? saved : cur)
+      // 保存期间用户可能又输入了内容，服务端返回的是旧快照：
+      // 直接整体覆盖会把正文回退、光标跳到末尾，所以只在内容一致时才替换
+      setNote((cur) => {
+        if (!cur || cur.id !== saved.id) return cur
+        if (cur.content !== saved.content) {
+          return { ...cur, updated_at: saved.updated_at, word_count: saved.word_count }
+        }
+        return saved
+      })
       await refreshNotes()
       setTags(await commands.listTags())
       setHeadings(await commands.getOutline(id))
@@ -151,6 +171,53 @@ function Workspace({ onLanguageChange }: { onLanguageChange: (lang: Lang) => voi
     pinned: allNotes.filter((n) => n.pinned && !n.archived && !n.trashed).length,
     archived: allNotes.filter((n) => n.archived && !n.trashed).length,
     trash: allNotes.filter((n) => n.trashed).length,
+  }
+
+  const reloadCurrentNote = async () => {
+    if (!note || Object.keys(pending.current).length) return
+    const fresh = await commands.getNote(note.id)
+    setNote(fresh)
+    if (fresh) setHeadings(await commands.getOutline(fresh.id))
+  }
+
+  const createTag = async (name: string) => {
+    const clean = name.replace(/^#/, '').trim()
+    if (!clean) return
+    try {
+      await commands.createTag(clean)
+      setTags(await commands.listTags())
+      notify(t('toast.tagCreated', { tag: clean }))
+    } catch (e) {
+      notify(t('toast.tagFailed', { error: String(e) }))
+    }
+  }
+
+  const renameTag = async (from: string, to: string) => {
+    const clean = to.replace(/^#/, '').trim()
+    if (!clean || clean === from) return
+    try {
+      await commands.updateTag(from, { name: clean })
+      setTags(await commands.listTags())
+      setFilter((f) => (f.kind === 'tag' && f.tag === from ? { kind: 'tag', tag: clean } : f))
+      await refreshNotes()
+      await reloadCurrentNote()
+      notify(t('toast.tagRenamed', { tag: clean }))
+    } catch (e) {
+      notify(t('toast.tagFailed', { error: String(e) }))
+    }
+  }
+
+  const deleteTag = async (name: string) => {
+    try {
+      await commands.deleteTag(name)
+      setTags(await commands.listTags())
+      setFilter((f) => (f.kind === 'tag' && f.tag === name ? { kind: 'notes' } : f))
+      await refreshNotes()
+      await reloadCurrentNote()
+      notify(t('toast.tagDeleted', { tag: name }))
+    } catch (e) {
+      notify(t('toast.tagFailed', { error: String(e) }))
+    }
   }
 
   useEffect(() => {
@@ -188,6 +255,9 @@ function Workspace({ onLanguageChange }: { onLanguageChange: (lang: Lang) => voi
           onNew={() => void newNote()}
           onSync={() => void doSync()}
           onSettings={() => setSettingsOpen(true)}
+          onCreateTag={(name) => void createTag(name)}
+          onRenameTag={(from, to) => void renameTag(from, to)}
+          onDeleteTag={(name) => void deleteTag(name)}
         />
         <NoteList
           notes={notes}
@@ -229,6 +299,7 @@ function Workspace({ onLanguageChange }: { onLanguageChange: (lang: Lang) => voi
               onUpdate({ tags: nextTags })
             }
           }}
+          onNotify={notify}
         />
       </div>
       <SettingsDialog

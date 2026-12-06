@@ -218,6 +218,15 @@ function mockInvoke(cmd: string, args: any = {}): Promise<any> {
         save(); return n ?? null
       }
       case 'list_tags': return s.tags
+      case 'create_tag': {
+        const name = String(args.name || '').trim().replace(/^#/, '')
+        if (!name) return null
+        const found = s.tags.find((x) => x.name === name)
+        if (found) return found
+        const colors = ['#df6b3c', '#2c4f9e', '#3b7a4b', '#8f6fd6', '#c2412d', '#a87f0c', '#2b7a78', '#b0567a']
+        const tag: Tag = { name, icon: '', pinned: false, color: colors[[...name].reduce((a, c) => a + c.charCodeAt(0), 0) % colors.length] }
+        s.tags.push(tag); save(); return tag
+      }
       case 'update_tag': {
         const t = s.tags.find((x) => x.name === args.name)
         if (!t) return null
@@ -278,6 +287,10 @@ function mockInvoke(cmd: string, args: any = {}): Promise<any> {
         }, 700))
       }
       case 'open_attachment': return true
+      case 'assets_root': return 'preview'
+      // 浏览器预览没有真实文件系统，直接存 data URL，预览同样能看到图片
+      case 'save_image': return String(args.data || '')
+      case 'image_data': return String(args.path || '')
       case 'app_version': return '0.1.0'
       case 'check_update':
         return { current: '0.1.0', latest: '0.1.0', notes: '', asset: '', size: 0, has_update: false }
@@ -304,6 +317,7 @@ export const commands = {
   togglePin: (id: string) => api<Note>('toggle_pin', { id }),
   toggleArchive: (id: string) => api<Note>('toggle_archive', { id }),
   listTags: () => api<Tag[]>('list_tags'),
+  createTag: (name: string) => api<Tag | null>('create_tag', { name }),
   updateTag: (name: string, patch: Partial<Tag>) => api<Tag>('update_tag', { name, patch }),
   deleteTag: (name: string) => api('delete_tag', { name }),
   searchNotes: (query: string) => api<Note[]>('search_notes', { query }),
@@ -317,4 +331,7 @@ export const commands = {
   appVersion: () => api<string>('app_version'),
   checkUpdate: () => api<UpdateInfo>('check_update'),
   installUpdate: (asset: string) => api<string>('install_update', { asset }),
+  assetsRoot: () => api<string>('assets_root'),
+  saveImage: (data: string, ext: string) => api<string>('save_image', { data, ext }),
+  imageData: (path: string) => api<string>('image_data', { path }),
 }

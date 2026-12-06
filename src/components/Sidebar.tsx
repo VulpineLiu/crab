@@ -1,3 +1,4 @@
+import { useState } from 'react'
 import { Button } from '@/components/ui/button'
 import { Icon } from '@/components/ui/icon'
 import type { NoteFilter, SyncStatus, Tag } from '@/lib/api'
@@ -15,10 +16,17 @@ interface Props {
   onNew: () => void
   onSync: () => void
   onSettings: () => void
+  onCreateTag: (name: string) => void
+  onRenameTag: (from: string, to: string) => void
+  onDeleteTag: (name: string) => void
 }
 
-export function Sidebar({ filter, onFilter, tags, counts, sync, syncing, collapsed, onToggleCollapse, onNew, onSync, onSettings }: Props) {
+export function Sidebar({ filter, onFilter, tags, counts, sync, syncing, collapsed, onToggleCollapse, onNew, onSync, onSettings, onCreateTag, onRenameTag, onDeleteTag }: Props) {
   const { t, locale } = useI18n()
+  const [creating, setCreating] = useState(false)
+  const [draft, setDraft] = useState('')
+  const [editing, setEditing] = useState<string | null>(null)
+  const [confirming, setConfirming] = useState<string | null>(null)
 
   const item = (key: string, label: string, icon: string, f: NoteFilter, count: number) => {
     const active = filter.kind === f.kind && (f.kind !== 'tag' || (filter.kind === 'tag' && filter.tag === f.tag))
@@ -28,6 +36,79 @@ export function Sidebar({ filter, onFilter, tags, counts, sync, syncing, collaps
         <span className="hide-when-collapsed">{label}</span>
         <span className="count hide-when-collapsed">{count}</span>
       </button>
+    )
+  }
+
+  const commitCreate = () => {
+    const name = draft.trim().replace(/^#/, '')
+    setCreating(false)
+    setDraft('')
+    if (name) onCreateTag(name)
+  }
+
+  const commitRename = (from: string) => {
+    const name = draft.trim().replace(/^#/, '')
+    setEditing(null)
+    setDraft('')
+    if (name && name !== from) onRenameTag(from, name)
+  }
+
+  const tagRow = (tag: Tag) => {
+    if (editing === tag.name) {
+      return (
+        <input
+          key={tag.name}
+          className="tag-edit"
+          autoFocus
+          value={draft}
+          onChange={(e) => setDraft(e.target.value)}
+          onBlur={() => commitRename(tag.name)}
+          onKeyDown={(e) => {
+            if (e.key === 'Enter') { e.preventDefault(); commitRename(tag.name) }
+            else if (e.key === 'Escape') { setEditing(null); setDraft('') }
+          }}
+        />
+      )
+    }
+    if (confirming === tag.name) {
+      return (
+        <div key={tag.name} className="tag-confirm">
+          <span>{t('nav.tag.confirmDelete', { tag: tag.name })}</span>
+          <button className="yes" onClick={() => { setConfirming(null); onDeleteTag(tag.name) }}>{t('nav.tag.delete')}</button>
+          <button onClick={() => setConfirming(null)}>{t('nav.tag.cancel')}</button>
+        </div>
+      )
+    }
+    const active = filter.kind === 'tag' && filter.tag === tag.name
+    return (
+      <div
+        key={tag.name}
+        className={`nav-item tag-item ${active ? 'active' : ''}`}
+        role="button"
+        tabIndex={0}
+        onClick={() => onFilter({ kind: 'tag', tag: tag.name })}
+        onKeyDown={(e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); onFilter({ kind: 'tag', tag: tag.name }) } }}
+        title={tag.name}
+      >
+        {tag.pinned ? <Icon name="star" size={14} /> : <span className="tag-dot" style={{ background: tag.color }} />}
+        <span className="tag-label">{tag.name}</span>
+        <span className="tag-tools">
+          <button
+            title={t('nav.tag.rename')}
+            aria-label={t('nav.tag.rename')}
+            onClick={(e) => { e.stopPropagation(); setEditing(tag.name); setDraft(tag.name) }}
+          >
+            <Icon name="pencil" size={12} />
+          </button>
+          <button
+            title={t('nav.tag.delete')}
+            aria-label={t('nav.tag.delete')}
+            onClick={(e) => { e.stopPropagation(); setConfirming(tag.name) }}
+          >
+            <Icon name="trash" size={12} />
+          </button>
+        </span>
+      </div>
     )
   }
 
@@ -71,7 +152,7 @@ export function Sidebar({ filter, onFilter, tags, counts, sync, syncing, collaps
       )}
 
       <div className="nav-section">
-        {!collapsed && <div className="nav-title">{t('nav.section.notes')}</div>}
+        {!collapsed && <div className="nav-title"><span>{t('nav.section.notes')}</span></div>}
         {item('notes', t('nav.all'), 'file-text', { kind: 'notes' }, counts.notes)}
         {item('pinned', t('nav.pinned'), 'bookmark', { kind: 'pinned' }, counts.pinned)}
         {item('archived', t('nav.archived'), 'archive', { kind: 'archived' }, counts.archived)}
@@ -79,16 +160,36 @@ export function Sidebar({ filter, onFilter, tags, counts, sync, syncing, collaps
       </div>
 
       {!collapsed && (
-        <div className="nav-section" style={{ flex: 1, overflowY: 'auto' }}>
-          <div className="nav-title">{t('nav.section.tags')}</div>
-          {pinnedTags.map((tag) => item('tag-' + tag.name, tag.name, 'star', { kind: 'tag', tag: tag.name }, 0))}
-          {pinnedTags.length > 0 && otherTags.length > 0 && <div style={{ height: 6 }} />}
-          {otherTags.map((tag) => (
-            <button key={tag.name} className={`nav-item ${filter.kind === 'tag' && filter.tag === tag.name ? 'active' : ''}`} onClick={() => onFilter({ kind: 'tag', tag: tag.name })}>
-              <span className="tag-dot" style={{ background: tag.color }} />
-              <span className="hide-when-collapsed">{tag.name}</span>
+        <div className="nav-section tag-section" style={{ flex: 1, overflowY: 'auto' }}>
+          <div className="nav-title">
+            <span>{t('nav.section.tags')}</span>
+            <button
+              className="tag-add"
+              onClick={() => { setCreating(true); setDraft(''); setEditing(null); setConfirming(null) }}
+              title={t('nav.tag.add')}
+              aria-label={t('nav.tag.add')}
+            >
+              <Icon name="plus" size={12} />
             </button>
-          ))}
+          </div>
+          {creating && (
+            <input
+              className="tag-edit"
+              autoFocus
+              value={draft}
+              placeholder={t('nav.tag.placeholder')}
+              onChange={(e) => setDraft(e.target.value)}
+              onBlur={commitCreate}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter') { e.preventDefault(); commitCreate() }
+                else if (e.key === 'Escape') { setCreating(false); setDraft('') }
+              }}
+            />
+          )}
+          {pinnedTags.map(tagRow)}
+          {pinnedTags.length > 0 && otherTags.length > 0 && <div style={{ height: 6 }} />}
+          {otherTags.map(tagRow)}
+          {tags.length === 0 && !creating && <div className="tag-empty">{t('nav.tag.empty')}</div>}
         </div>
       )}
       {collapsed && <div style={{ flex: 1 }} />}

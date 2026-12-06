@@ -1,6 +1,7 @@
 import { marked } from 'marked'
 import DOMPurify from 'dompurify'
 import hljs from 'highlight.js'
+import { assetUrl } from './assets'
 
 marked.setOptions({
   gfm: true,
@@ -26,9 +27,14 @@ marked.use({
 })
 
 export function renderMarkdown(source: string): string {
-  return DOMPurify.sanitize(marked.parse(source || '') as string, {
-    ADD_ATTR: ['target', 'rel', 'type', 'checked', 'disabled'],
+  const html = DOMPurify.sanitize(marked.parse(source || '') as string, {
+    ADD_ATTR: ['target', 'rel', 'type', 'checked', 'disabled', 'data-crab-src'],
   })
+  // 本地图片：相对路径 -> 资源协议地址，同时留一份原始路径供「复制链接」使用
+  return html.replace(
+    /(<img\b[^>]*?)\bsrc="(\.?\/?assets\/[^"]+)"/g,
+    (_m, pre: string, rel: string) => `${pre}src="${assetUrl(rel)}" data-crab-src="${rel}"`,
+  )
 }
 
 export function plainText(source: string): string {

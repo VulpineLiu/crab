@@ -302,6 +302,24 @@ fn read_remote_notes(dir: &Path) -> Result<HashMap<String, Frontmatter>> {
     Ok(map)
 }
 
+/// 把 `from` 里的文件合并到 `to`（已存在的同名文件不覆盖）。
+/// 图片以内容命名，同名即同图，合并不会产生歧义。
+fn copy_dir_merge(from: &Path, to: &Path) -> Result<()> {
+    if !from.is_dir() { return Ok(()); }
+    std::fs::create_dir_all(to)?;
+    for entry in std::fs::read_dir(from)? {
+        let entry = entry?;
+        let src = entry.path();
+        if !src.is_file() { continue; }
+        let dst = to.join(entry.file_name());
+        if dst.exists() { continue; }
+        if let Err(e) = std::fs::copy(&src, &dst) {
+            log_line(&format!("[assets] 复制失败 {:?} -> {:?}: {}", src, dst, e));
+        }
+    }
+    Ok(())
+}
+
 /// 同步目录是「可再生的缓存」：除 .git 与冲突副本外全部清掉再重建，
 /// 这样仓库里永远只有笔记文件，不会混进源码等无关内容。
 fn clean_generated(dir: &Path) -> Result<()> {
@@ -351,6 +369,10 @@ pub fn sync_now(db: &Db, settings: &Settings, data_dir: &Path) -> Result<SyncSta
     let last_sync = db.state_get("last_sync")?;
     let local_notes = db.all_notes()?;
 
+    // 远端仓库里的图片先落到本地，保证接下来写入的笔记引用不会断链
+    let local_assets = data_dir.join("assets");
+    copy_dir_merge(&dir.join("assets"), &local_assets)?;
+
     for (id, fm) in &remote {
         let local = local_notes.iter().find(|n| &n.id == id);
         if fm.deleted {
@@ -384,6 +406,8 @@ pub fn sync_now(db: &Db, settings: &Settings, data_dir: &Path) -> Result<SyncSta
         let path = dir.join(safe_filename(&n));
         std::fs::write(path, serialize_note(&n))?;
     }
+    // 图片随笔记一起提交：assets/ 目录与笔记文件同级，正文里用相对路径引用
+    copy_dir_merge(&local_assets, &dir.join("assets"))?;
 
     // git init 的默认分支可能叫 master，先对齐到用户配置的分支名，否则首次 push 会因 refspec 不存在失败
     let current = run_git(Some(&dir), &["rev-parse", "--abbrev-ref", "HEAD"]).unwrap_or_default();
@@ -423,5 +447,84 @@ fn fm_to_note(fm: &Frontmatter) -> crate::models::Note {
         pinned: fm.pinned, archived: fm.archived, trashed: fm.deleted,
         created_at: fm.updated_at.clone(), updated_at: fm.updated_at.clone(),
         device_id: fm.device_id.clone(), word_count: crate::markdown::word_count(&fm.body),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// 图片要跟着笔记一起进仓库，并且能原样留在同步目录里
+    #[test]
+    fn sync_commits_assets_alongside_notes() {
+        let root = std::env::temp_dir().join(format!("crab-sync-test-{}", uuid::Uuid::new_v4()));
+        let data_dir = root.join("data");
+        let bare = root.join("repo.git");
+        std::fs::create_dir_all(data_dir.join("assets")).unwrap();
+
+        let db = Db::open(&data_dir.join("crab.db")).unwrap();
+        let note = db.create_note().unwrap();
+        db.update_note(&note.id, serde_json::json!({
+            "content": "# 图片测试\n\n![](assets/pic.png)\n"
+        })).unwrap();
+        std::fs::write(data_dir.join("assets").join("pic.png"), b"\x89PNG\r\n\x1a\nfake").unwrap();
+
+        run_git(None, &["init", "--bare", bare.to_str().unwrap()]).unwrap();
+
+        let settings = Settings {
+            repo_url: bare.to_string_lossy().to_string(),
+            branch: "main".into(),
+            ..Default::default()
+        };
+        let state = sync_now(&db, &settings, &data_dir).unwrap();
+        assert!(state.error.is_none(), "同步报错：{:?}", state.error);
+
+
+        // 裸仓库的 HEAD 默认指向 master，直接按分支名查；中文文件名需要关掉 quotepath
+        let files = run_git(None, &["-c", "core.quotepath=false", "--git-dir", bare.to_str().unwrap(), "ls-tree", "-r", "--name-only", "main"]).unwrap();
+        assert!(files.contains("assets/pic.png"), "仓库里缺少图片：{}", files);
+        assert!(files.contains(&format!("{}-{}.md", "图片测试", note.id)), "仓库里缺少笔记：{}", files);
+
+        // 同步目录本身也保留图片，便于下一次增量提交
+        let listing: Vec<String> = std::fs::read_dir(sync_dir(&data_dir))
+            .map(|rd| rd.filter_map(|e| e.ok()).map(|e| e.file_name().to_string_lossy().to_string()).collect())
+            .unwrap_or_default();
+        assert!(
+            sync_dir(&data_dir).join("assets").join("pic.png").exists(),
+            "同步目录里没有图片，顶层内容：{:?}", listing
+        );
+
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    /// 远端新增的图片要落到本地，否则拉下来的笔记会断图
+    #[test]
+    fn pull_brings_remote_assets_local() {
+        let root = std::env::temp_dir().join(format!("crab-sync-pull-{}", uuid::Uuid::new_v4()));
+        let bare = root.join("repo.git");
+        let seed = root.join("seed");
+        std::fs::create_dir_all(seed.join("assets")).unwrap();
+        run_git(None, &["init", "--bare", bare.to_str().unwrap()]).unwrap();
+
+        // 用一个「另一台设备」的数据目录先推一次，带上图片
+        let remote_data = root.join("remote");
+        std::fs::create_dir_all(remote_data.join("assets")).unwrap();
+        let rdb = Db::open(&remote_data.join("crab.db")).unwrap();
+        let n = rdb.create_note().unwrap();
+        rdb.update_note(&n.id, serde_json::json!({ "content": "# 远端笔记\n\n![](assets/remote.png)\n" })).unwrap();
+        std::fs::write(remote_data.join("assets").join("remote.png"), b"\x89PNG\r\n\x1a\nremote").unwrap();
+        let cfg = Settings { repo_url: bare.to_string_lossy().to_string(), branch: "main".into(), ..Default::default() };
+        sync_now(&rdb, &cfg, &remote_data).unwrap();
+
+        // 本机是全新目录，同步后应当拿到笔记与图片
+        let local_data = root.join("local");
+        std::fs::create_dir_all(local_data.join("assets")).unwrap();
+        let ldb = Db::open(&local_data.join("crab.db")).unwrap();
+        sync_now(&ldb, &cfg, &local_data).unwrap();
+
+        assert!(ldb.get_note(&n.id).unwrap().is_some(), "远端笔记没有拉下来");
+        assert!(local_data.join("assets").join("remote.png").exists(), "远端图片没有落到本地");
+
+        let _ = std::fs::remove_dir_all(&root);
     }
 }

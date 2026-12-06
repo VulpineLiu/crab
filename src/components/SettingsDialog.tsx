@@ -185,7 +185,6 @@ export function SettingsDialog({ open, onOpenChange, settings, onSave, sync, syn
                 </p>
               )}
               {updateError && <p style={{ fontSize: 11, color: 'var(--ll-red)', margin: '6px 0 0' }}>{updateError}</p>}
-              <p style={{ fontSize: 11, color: 'var(--ll-ink-muted)', margin: '6px 0 0' }}>{t('settings.updateHint')}</p>
             </div>
           </div>
         </DialogBody>

@@ -2,7 +2,8 @@ import { useEffect, useMemo, useRef, useState } from 'react'
 import { Button } from '@/components/ui/button'
 import { Icon } from '@/components/ui/icon'
 import { Input } from '@/components/ui/input'
-import type { Heading, Note } from '@/lib/api'
+import { commands, type Heading, type Note } from '@/lib/api'
+import { copyImageToClipboard, extFromMime, readFileAsDataUrl } from '@/lib/assets'
 import { useI18n, type TKey } from '@/lib/i18n'
 import { renderMarkdown } from '@/lib/markdown'
 import 'highlight.js/styles/github.css'
@@ -19,9 +20,17 @@ interface Props {
   onExport: (format: string) => void
   onAddTag: (tag: string) => void
   onRemoveTag: (tag: string) => void
+  onNotify: (msg: string) => void
 }
 
 type ViewMode = 'edit' | 'preview' | 'split'
+
+interface PickedImage {
+  src: string
+  rel: string
+  top: number
+  left: number
+}
 
 const tools: Array<{ label: string; tip: TKey; before: string; after?: string }> = [
   { label: 'H', tip: 'editor.tool.heading', before: '# ' },
@@ -35,28 +44,56 @@ const tools: Array<{ label: string; tip: TKey; before: string; after?: string }>
   { label: '↗', tip: 'editor.tool.link', before: '[', after: '](https://)' },
 ]
 
-export function Editor({ note, headings, onUpdate, onTogglePin, onToggleArchive, onDelete, onRestore, onPurge, onExport, onAddTag, onRemoveTag }: Props) {
+export function Editor({ note, headings, onUpdate, onTogglePin, onToggleArchive, onDelete, onRestore, onPurge, onExport, onAddTag, onRemoveTag, onNotify }: Props) {
   const { t, locale } = useI18n()
   const [view, setView] = useState<ViewMode>('split')
   const [outlineOpen, setOutlineOpen] = useState(false)
   const [tagDraft, setTagDraft] = useState('')
+  const [picked, setPicked] = useState<PickedImage | null>(null)
   const taRef = useRef<HTMLTextAreaElement>(null)
   const pvRef = useRef<HTMLDivElement>(null)
   const lastScrollSync = useRef(0)
+  // 事件回调里读最新的视图模式：切换模式时旧回调可能还在跑
+  const viewRef = useRef<ViewMode>(view)
+  viewRef.current = view
 
   useEffect(() => { setView('split') }, [note?.id])
 
   const html = useMemo(() => renderMarkdown(note?.content || ''), [note?.content])
 
+  // 正文或视图变化后，图片上的浮动工具条失效，避免停留在错误位置
+  useEffect(() => { setPicked(null) }, [html, view, note?.id])
+
+  // 记录两个面板各自的阅读位置（按比例），切换模式时续上
+  const ratioRef = useRef({ edit: 0, preview: 0 })
+  const recordRatio = (el: HTMLElement, key: 'edit' | 'preview') => {
+    const max = el.scrollHeight - el.clientHeight
+    ratioRef.current[key] = max > 0 ? el.scrollTop / max : 0
+  }
+
+  useEffect(() => {
+    const pv = pvRef.current
+    const ta = taRef.current
+    if (view === 'preview' && pv) {
+      const max = pv.scrollHeight - pv.clientHeight
+      if (max > 0) pv.scrollTop = ratioRef.current.edit * max
+    } else if (view === 'edit' && ta) {
+      const max = ta.scrollHeight - ta.clientHeight
+      if (max > 0) ta.scrollTop = ratioRef.current.preview * max
+    }
+  }, [view])
+
   // 分屏模式下编辑区与预览区按滚动比例双向同步
   const syncScroll = (from: 'edit' | 'preview') => {
-    if (view !== 'split') return
+    if (viewRef.current !== 'split') return
     const now = performance.now()
     if (now - lastScrollSync.current < 70) return
     lastScrollSync.current = now
     const src = from === 'edit' ? taRef.current : pvRef.current
     const dst = from === 'edit' ? pvRef.current : taRef.current
-    if (!src || !dst) return
+    // 切换模式时旧元素可能已经卸载，此时同步会把新面板拽到错误位置
+    if (!src || !dst || !src.isConnected || !dst.isConnected) return
+    recordRatio(src, from)
     const srcMax = src.scrollHeight - src.clientHeight
     const dstMax = dst.scrollHeight - dst.clientHeight
     if (srcMax <= 0 || dstMax <= 0) return
@@ -90,14 +127,143 @@ export function Editor({ note, headings, onUpdate, onTogglePin, onToggleArchive,
     })
   }
 
+  const insertSnippet = (snippet: string) => {
+    const ta = taRef.current
+    if (!ta) {
+      onUpdate({ content: note.content + snippet })
+      return
+    }
+    const start = ta.selectionStart
+    const end = ta.selectionEnd
+    const next = note.content.slice(0, start) + snippet + note.content.slice(end)
+    onUpdate({ content: next })
+    const pos = start + snippet.length
+    requestAnimationFrame(() => {
+      ta.focus()
+      ta.setSelectionRange(pos, pos)
+    })
+  }
+
+  const insertImageFile = async (file: File) => {
+    try {
+      const dataUrl = await readFileAsDataUrl(file)
+      const rel = await commands.saveImage(dataUrl, extFromMime(file.type))
+      const lead = note.content && !note.content.endsWith('\n') ? '\n' : ''
+      insertSnippet(`${lead}![](${rel})\n`)
+      onNotify(t('editor.imagePasted'))
+    } catch (e) {
+      onNotify(t('editor.imageFailed', { error: String(e) }))
+    }
+  }
+
+  const handlePaste = (e: React.ClipboardEvent<HTMLTextAreaElement>) => {
+    const items = e.clipboardData?.items
+    if (!items || !items.length) return
+    for (const item of Array.from(items)) {
+      if (item.kind === 'file' && item.type.startsWith('image/')) {
+        const file = item.getAsFile()
+        if (!file) continue
+        e.preventDefault()
+        void insertImageFile(file)
+        return
+      }
+    }
+  }
+
+  const handleDrop = (e: React.DragEvent<HTMLTextAreaElement>) => {
+    const files = Array.from(e.dataTransfer?.files || []).filter((f) => f.type.startsWith('image/'))
+    if (!files.length) return
+    e.preventDefault()
+    for (const file of files) void insertImageFile(file)
+  }
+
   const goToLine = (line: number) => {
     const ta = taRef.current
     if (!ta) return
+    const total = Math.max(1, note.content.split('\n').length)
     const pos = note.content.split('\n').slice(0, line).join('\n').length + (line ? 1 : 0)
     ta.focus()
     ta.setSelectionRange(pos, pos)
-    ta.scrollTop = Math.max(0, line * 28 - 120)
+    const ratio = ta.scrollHeight / total
+    ta.scrollTop = Math.max(0, line * ratio - ta.clientHeight * 0.3)
     syncScroll('edit')
+  }
+
+  /** 预览区里的标题节点：按「层级 + 文字」顺序对齐，跳过代码块里的假标题 */
+  const previewNodeFor = (index: number): HTMLElement | null => {
+    const pv = pvRef.current
+    if (!pv) return null
+    const nodes = Array.from(pv.querySelectorAll<HTMLElement>('h1,h2,h3,h4,h5,h6'))
+    if (!nodes.length) return null
+    let cursor = 0
+    for (let i = 0; i <= index && i < headings.length; i += 1) {
+      const want = headings[i].text.trim()
+      for (let j = cursor; j < nodes.length; j += 1) {
+        if ((nodes[j].textContent || '').trim() === want) {
+          if (i === index) return nodes[j]
+          cursor = j + 1
+          break
+        }
+      }
+    }
+    return nodes[Math.min(index, nodes.length - 1)]
+  }
+
+  const goToHeading = (h: Heading, index: number) => {
+    setPicked(null)
+    if (view === 'preview') {
+      const pv = pvRef.current
+      const el = previewNodeFor(index)
+      if (!pv || !el) return
+      const top = el.getBoundingClientRect().top - pv.getBoundingClientRect().top + pv.scrollTop - 18
+      // 直接定位：WebView 的平滑滚动在窗口失焦时会被节流，大纲跳转会显得没反应
+      pv.scrollTop = Math.max(0, top)
+      el.classList.add('heading-flash')
+      window.setTimeout(() => el.classList.remove('heading-flash'), 1400)
+      return
+    }
+    goToLine(h.line)
+  }
+
+  const onPreviewClick = (e: React.MouseEvent<HTMLDivElement>) => {
+    const el = e.target as HTMLElement
+    if (!el || el.tagName !== 'IMG') { setPicked(null); return }
+    const img = el as HTMLImageElement
+    const pv = pvRef.current
+    if (!pv) return
+    const r = img.getBoundingClientRect()
+    const pr = pv.getBoundingClientRect()
+    setPicked({
+      src: img.src,
+      rel: img.dataset.crabSrc || img.getAttribute('src') || '',
+      top: Math.max(6, r.top - pr.top - 40),
+      left: Math.max(6, Math.min(r.right - pr.left - 168, pr.width - 176)),
+    })
+  }
+
+  const copyPickedImage = async () => {
+    if (!picked) return
+    try {
+      // 本地图片走 IPC 取 data URL，避免资源协议的跨源限制
+      let src = picked.src
+      if (picked.rel.startsWith('assets/')) {
+        try { src = await commands.imageData(picked.rel) } catch { /* 取不到就退回直接请求 */ }
+      }
+      await copyImageToClipboard(src)
+      onNotify(t('editor.imageCopied'))
+    } catch (e) {
+      onNotify(t('editor.imageFailed', { error: String(e) }))
+    }
+  }
+
+  const copyPickedLink = async () => {
+    if (!picked) return
+    try {
+      await navigator.clipboard.writeText(`![](${picked.rel})`)
+      onNotify(t('editor.imageLinkCopied'))
+    } catch (e) {
+      onNotify(t('editor.imageFailed', { error: String(e) }))
+    }
   }
 
   const showOutline = outlineOpen && headings.length > 0
@@ -142,7 +308,7 @@ export function Editor({ note, headings, onUpdate, onTogglePin, onToggleArchive,
           title={showOutline ? t('editor.hideOutline') : t('editor.showOutline')}
           aria-pressed={showOutline}
         >
-          <Icon name="list-filter" size={15} />
+          <Icon name="text-align-start" size={15} />
         </button>
         {(['edit', 'split', 'preview'] as ViewMode[]).map((m) => (
           <button key={m} className={`icon-btn ${view === m ? 'active' : ''}`} onClick={() => setView(m)} title={t(`editor.mode.${m}` as TKey)}>
@@ -176,23 +342,35 @@ export function Editor({ note, headings, onUpdate, onTogglePin, onToggleArchive,
             value={note.content}
             onChange={(e) => onUpdate({ content: e.target.value })}
             onScroll={() => syncScroll('edit')}
+            onPaste={handlePaste}
+            onDrop={handleDrop}
+            onDragOver={(e) => { if (e.dataTransfer?.types?.includes('Files')) e.preventDefault() }}
             placeholder={t('editor.placeholder')}
             spellCheck={false}
           />
         )}
         {view !== 'edit' && (
-          <div
-            ref={pvRef}
-            className="md-preview"
-            onScroll={() => syncScroll('preview')}
-            dangerouslySetInnerHTML={{ __html: html }}
-          />
+          <div className="preview-box">
+            <div
+              ref={pvRef}
+              className="md-preview"
+              onScroll={(e) => { recordRatio(e.currentTarget, 'preview'); syncScroll('preview'); setPicked(null) }}
+              onClick={onPreviewClick}
+              dangerouslySetInnerHTML={{ __html: html }}
+            />
+            {picked && (
+              <div className="img-tools" style={{ top: picked.top, left: picked.left }} onMouseDown={(e) => e.preventDefault()}>
+                <button onClick={() => void copyPickedImage()}>{t('editor.copyImage')}</button>
+                <button onClick={() => void copyPickedLink()}>{t('editor.copyImageLink')}</button>
+              </div>
+            )}
+          </div>
         )}
         {showOutline && (
           <aside className="outline">
             <div className="outline-title">{t('editor.outline')}</div>
             {headings.map((h, i) => (
-              <button key={i} className="outline-item" style={{ paddingLeft: 6 + (h.level - 1) * 10, fontWeight: h.level <= 2 ? 700 : 400 }} onClick={() => goToLine(h.line)}>{h.text}</button>
+              <button key={`${h.line}-${i}`} className="outline-item" style={{ paddingLeft: 6 + (h.level - 1) * 10, fontWeight: h.level <= 2 ? 700 : 400 }} onClick={() => goToHeading(h, i)}>{h.text}</button>
             ))}
           </aside>
         )}

@@ -63,6 +63,11 @@ pub fn list_tags(state: State<'_, AppState>) -> Result<Vec<crate::models::Tag>, 
 }
 
 #[tauri::command]
+pub fn create_tag(state: State<'_, AppState>, name: String) -> Result<Option<crate::models::Tag>, String> {
+    state.db.create_tag(&name).map_err(|e| e.to_string())
+}
+
+#[tauri::command]
 pub fn update_tag(state: State<'_, AppState>, name: String, patch: Value) -> Result<Option<crate::models::Tag>, String> {
     state.db.update_tag(&name, patch).map_err(|e| e.to_string())
 }
@@ -152,6 +157,74 @@ pub fn open_attachment(path: String) -> Result<(), String> {
         std::process::Command::new("open").arg(&path).spawn().map_err(|e| e.to_string())?;
     }
     Ok(())
+}
+
+/* ------------------------------------------------------------------ */
+/* 页内图片：本地 assets 目录 + 相对路径引用，随笔记一起同步                */
+/* ------------------------------------------------------------------ */
+
+fn assets_dir(state: &AppState) -> PathBuf {
+    state.data_dir.join("assets")
+}
+
+/// 前端用 asset 协议拼绝对路径时需要的根目录
+#[tauri::command]
+pub fn assets_root(state: State<'_, AppState>) -> String {
+    assets_dir(&state).to_string_lossy().to_string()
+}
+
+fn normalize_ext(ext: &str) -> &'static str {
+    match ext.trim().trim_start_matches('.').to_ascii_lowercase().as_str() {
+        "jpg" | "jpeg" => "jpg",
+        "gif" => "gif",
+        "webp" => "webp",
+        "bmp" => "bmp",
+        "svg" => "svg",
+        "avif" => "avif",
+        _ => "png",
+    }
+}
+
+/// 保存剪贴板 / 拖拽进来的图片，返回正文里用的相对路径（assets/xxx.png）
+#[tauri::command]
+pub fn save_image(state: State<'_, AppState>, data: String, ext: String) -> Result<String, String> {
+    use base64::{engine::general_purpose::STANDARD, Engine as _};
+    let raw = data.rsplit(',').next().unwrap_or(&data);
+    let bytes = STANDARD.decode(raw.trim()).map_err(|e| format!("图片解码失败：{}", e))?;
+    if bytes.is_empty() { return Err("图片内容为空".into()); }
+    if bytes.len() > 40 * 1024 * 1024 { return Err("图片超过 40MB，请压缩后再插入".into()); }
+    let dir = assets_dir(&state);
+    std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+    let name = format!("{}.{}", uuid::Uuid::new_v4(), normalize_ext(&ext));
+    std::fs::write(dir.join(&name), bytes).map_err(|e| e.to_string())?;
+    Ok(format!("assets/{}", name))
+}
+
+fn mime_of(ext: &str) -> &'static str {
+    match ext {
+        "jpg" | "jpeg" => "image/jpeg",
+        "gif" => "image/gif",
+        "webp" => "image/webp",
+        "bmp" => "image/bmp",
+        "svg" => "image/svg+xml",
+        "avif" => "image/avif",
+        _ => "image/png",
+    }
+}
+
+/// 读出图片并转成 data URL（复制到剪贴板用，避免依赖资源协议）
+#[tauri::command]
+pub fn image_data(state: State<'_, AppState>, path: String) -> Result<String, String> {
+    use base64::{engine::general_purpose::STANDARD, Engine as _};
+    let rel = path.trim().trim_start_matches("./");
+    let name = rel.strip_prefix("assets/").unwrap_or(rel);
+    if name.is_empty() || name.contains("..") || name.contains('/') || name.contains('\\') {
+        return Err("非法的图片路径".into());
+    }
+    let full = assets_dir(&state).join(name);
+    let bytes = std::fs::read(&full).map_err(|e| format!("读取图片失败：{}", e))?;
+    let ext = name.rsplit('.').next().unwrap_or("png");
+    Ok(format!("data:{};base64,{}", mime_of(&normalize_ext(ext)), STANDARD.encode(bytes)))
 }
 
 fn safe_name(title: &str) -> String {

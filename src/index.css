@@ -112,7 +112,41 @@ button, input, textarea { font-family: inherit; }
 .nav-title {
   font-size: 10px; letter-spacing: .16em; text-transform: uppercase;
   color: var(--ll-ink-muted); padding: 0 10px 6px;
+  display: flex; align-items: center; gap: 6px;
 }
+.tag-add {
+  margin-left: auto; border: 0; background: transparent; color: var(--ll-ink-muted);
+  cursor: pointer; padding: 1px; border-radius: 4px; display: inline-flex; align-items: center;
+}
+.tag-add:hover { color: var(--ll-ink); background: color-mix(in srgb, var(--ll-hi) 55%, transparent); }
+.tag-item { cursor: pointer; }
+.tag-item .tag-label {
+  flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
+.tag-tools { display: flex; gap: 1px; opacity: 0; transition: opacity .12s ease; }
+.tag-item:hover .tag-tools, .tag-item:focus-within .tag-tools { opacity: 1; }
+.tag-tools button {
+  border: 0; background: transparent; color: var(--ll-ink-muted); cursor: pointer;
+  padding: 2px; border-radius: 4px; display: inline-flex; align-items: center;
+}
+.tag-tools button:hover { color: var(--ll-ink); background: color-mix(in srgb, var(--ll-hi) 60%, transparent); }
+.tag-edit {
+  width: 100%; margin: 2px 0 4px; padding: 5px 9px; font-size: 13px;
+  border: 1.5px solid var(--ll-pencil-mark); border-radius: 6px 11px 7px 10px;
+  background: var(--ll-paper); color: var(--ll-ink); outline: 0;
+}
+.tag-confirm {
+  display: flex; align-items: center; gap: 6px; margin: 2px 0 4px; padding: 6px 9px;
+  font-size: 11px; border: 1.5px dashed var(--ll-pencil-mark);
+  border-radius: 6px 11px 7px 10px; background: color-mix(in srgb, var(--ll-red) 7%, var(--ll-paper));
+}
+.tag-confirm span { flex: 1; min-width: 0; }
+.tag-confirm button {
+  border: 0; background: transparent; cursor: pointer; font-size: 11px;
+  color: var(--ll-ink-muted); padding: 2px 3px;
+}
+.tag-confirm button.yes { color: var(--ll-red); font-weight: 700; }
+.tag-empty { font-size: 11px; color: var(--ll-ink-muted); padding: 4px 10px; line-height: 1.5; }
 .nav-item {
   width: 100%; display: flex; align-items: center; gap: 10px;
   padding: 7px 10px; border: 0; background: transparent; color: var(--ll-ink);
@@ -225,6 +259,7 @@ mark { background: var(--ll-hi); color: var(--ll-ink); border-radius: 2px; }
   background-position: 0 30px;
 }
 .md-textarea::placeholder { color: var(--ll-pencil-text); }
+.preview-box { flex: 1; min-width: 0; display: flex; position: relative; }
 .md-preview {
   flex: 1; overflow-y: auto; padding: 28px 42px 80px;
   font-size: 15px; line-height: 1.85;
@@ -244,7 +279,24 @@ mark { background: var(--ll-hi); color: var(--ll-ink); border-radius: 2px; }
 .md-preview th, .md-preview td { border: 1.5px solid var(--ll-pencil-mark); padding: 6px 10px; text-align: left; }
 .md-preview th { background: var(--ll-paper-shade); }
 .md-preview input[type="checkbox"] { accent-color: var(--ll-marker); margin-right: 6px; }
-.md-preview img { max-width: 100%; border: 2px solid var(--ll-pencil-mark); border-radius: 4px 12px 5px 11px; }
+.md-preview img { max-width: 100%; border: 2px solid var(--ll-pencil-mark); border-radius: 4px 12px 5px 11px; cursor: pointer; }
+.md-preview img:hover { box-shadow: 2px 2px 0 color-mix(in srgb, var(--ll-marker) 60%, transparent); }
+.md-preview h1, .md-preview h2, .md-preview h3, .md-preview h4, .md-preview h5, .md-preview h6 { scroll-margin-top: 16px; }
+.md-preview .heading-flash { animation: heading-flash 1.3s ease-out; }
+@keyframes heading-flash {
+  0% { background: color-mix(in srgb, var(--ll-marker) 42%, transparent); }
+  100% { background: transparent; }
+}
+.img-tools {
+  position: absolute; z-index: 20; display: flex; gap: 2px; padding: 3px;
+  border: 1.5px solid var(--ll-pencil-mark); border-radius: 7px 12px 8px 11px;
+  background: var(--ll-paper); box-shadow: 2px 2px 0 color-mix(in srgb, var(--ll-pencil-mark) 40%, transparent);
+}
+.img-tools button {
+  border: 0; background: transparent; color: var(--ll-ink); cursor: pointer;
+  font-size: 11px; padding: 4px 8px; border-radius: 5px; white-space: nowrap;
+}
+.img-tools button:hover { background: var(--ll-hi); }
 .md-preview hr { border: 0; border-top: 2px dashed var(--ll-pencil-mark); margin: 2em 0; }
 
 .outline {

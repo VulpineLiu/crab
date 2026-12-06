@@ -63,7 +63,7 @@ export function NoteList({ notes, filter, query, onQuery, selectedId, onSelect, 
               aria-label={dense ? t('list.toDetailed') : t('list.toDense')}
               aria-pressed={dense}
             >
-              <Icon name={dense ? 'layout-dashboard' : 'list-filter'} size={15} />
+              <Icon name={dense ? 'grid' : 'list'} size={15} />
             </button>
             <button className="icon-btn plain" onClick={onNew} title={t('app.newNote')}><Icon name="plus" size={15} /></button>
           </div>
