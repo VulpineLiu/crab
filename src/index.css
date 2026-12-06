@@ -270,7 +270,7 @@ mark { background: var(--ll-hi); color: var(--ll-ink); border-radius: 2px; }
 ::-webkit-scrollbar-track { background: transparent; }
 
 /* 设置弹窗内容 */
-.settings-grid { display: grid; gap: 14px; padding: 8px 2px; }
+.settings-grid { display: grid; gap: 14px; padding: 8px 2px 18px; }
 .field-label { display: block; font-size: 12px; font-weight: 700; margin-bottom: 5px; }
 .field-input {
   width: 100%; padding: 8px 10px; border: 1.5px solid var(--ll-pencil-mark);
