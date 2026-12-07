@@ -5,7 +5,8 @@
  * 用法：
  *   node scripts/release.mjs                 # 构建 + 发布当前平台
  *   node scripts/release.mjs --skip-build    # 只发布已构建好的产物
- *   node scripts/release.mjs --notes "更新说明"
+ *   node scripts/release.mjs --notes "第一行\n- 条目"        # 支持 \n 换行与 - 列表
+ *   node scripts/release.mjs --notes-file notes.md           # 从文件读多行说明
  *
  * 产物目录：src-tauri/target/release/bundle/
  * 发布分支结构：
@@ -26,7 +27,24 @@ const BRANCH = 'release'
 const args = process.argv.slice(2)
 const skipBuild = args.includes('--skip-build')
 const notesIdx = args.indexOf('--notes')
-const notes = notesIdx >= 0 ? args[notesIdx + 1] : ''
+const notesFileIdx = args.indexOf('--notes-file')
+
+// 更新说明是多行纯文本：命令行里写 \n 转成真换行，也可以直接用文件，
+// 免得在 shell 里为了换行反复折腾引号
+function readNotes() {
+  if (notesFileIdx >= 0) {
+    const file = args[notesFileIdx + 1]
+    if (!file) throw new Error('--notes-file 后面要跟文件路径')
+    return fs.readFileSync(path.resolve(ROOT, file), 'utf8')
+  }
+  if (notesIdx >= 0) {
+    const raw = args[notesIdx + 1]
+    if (!raw) throw new Error('--notes 后面要跟说明文字')
+    return raw.replace(/\\n/g, '\n').replace(/\\t/g, '\t')
+  }
+  return ''
+}
+const notes = readNotes()
 
 const sh = (cmd, cmdArgs, opts = {}) =>
   execFileSync(cmd, cmdArgs, { cwd: ROOT, stdio: 'inherit', ...opts })

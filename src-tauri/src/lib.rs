@@ -1,3 +1,4 @@
+mod chrome;
 mod commands;
 mod db;
 mod markdown;
@@ -39,10 +40,20 @@ pub fn run() {
     let _ = db.seed_tags();
     let _ = db.backfill_content_tags();
     updater::cleanup_helpers(&dir);
+    // 首帧前就把标题栏刷成主题色，否则会先闪一下系统默认的白
+    let theme = db.settings().map(|s| s.theme).unwrap_or_else(|_| "paper".to_string());
 
-    tauri::Builder::default()
+    let app = tauri::Builder::default()
         .manage(AppState { db, data_dir: dir })
+        .setup(move |app| {
+            // 首帧前就把标题栏刷成主题色，避免先闪一下系统默认的白
+            if let Some(win) = tauri::Manager::get_webview_window(app, "main") {
+                let _ = chrome::apply(&win, &theme);
+            }
+            Ok(())
+        })
         .invoke_handler(tauri::generate_handler![
+            chrome::set_window_chrome,
             commands::list_notes,
             commands::note_counts,
             commands::get_note,

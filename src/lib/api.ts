@@ -306,9 +306,22 @@ function mockInvoke(cmd: string, args: any = {}): Promise<any> {
       case 'save_image': return String(args.data || '')
       case 'image_data': return String(args.path || '')
       case 'app_version': return '0.1.0'
-      case 'check_update':
-        return { current: '0.1.0', latest: '0.1.0', notes: '', asset: '', size: 0, has_update: false }
+      // 浏览器里验收「发现新版本」的界面：地址后面加 ?update=1
+      case 'check_update': {
+        if (!new URLSearchParams(window.location.search).get('update')) {
+          return { current: '0.1.0', latest: '0.1.0', notes: '', asset: '', size: 0, has_update: false }
+        }
+        return {
+          current: '0.1.0',
+          latest: '0.1.9',
+          asset: 'Crab_0.1.9_x64-setup.exe',
+          size: 4_270_000,
+          has_update: true,
+          notes: '## 本次更新\n- 窗口颜色与主题一致\n- 启动时自动检查更新，有更新会在首页提示\n- 更新说明支持换行、列表等排版\n\n### 修复\n- 归档分类不再显示置顶按钮\n- 废纸篓只保留恢复与彻底删除',
+        }
+      }
       case 'install_update': return ''
+      case 'set_window_chrome': return true
       default: throw new Error(`未知命令: ${cmd}`)
     }
   })()
@@ -347,6 +360,7 @@ export const commands = {
   appVersion: () => api<string>('app_version'),
   checkUpdate: () => api<UpdateInfo>('check_update'),
   installUpdate: (asset: string) => api<string>('install_update', { asset }),
+  setWindowChrome: (theme: string) => api<null>('set_window_chrome', { theme }),
   assetsRoot: () => api<string>('assets_root'),
   saveImage: (data: string, ext: string) => api<string>('save_image', { data, ext }),
   imageData: (path: string) => api<string>('image_data', { path }),

@@ -1,6 +1,6 @@
 [package]
 name = "crab"
-version = "0.1.8"
+version = "0.1.9"
 description = "Crab — a hand-drawn Markdown notebook with Git sync"
 authors = ["Crab"]
 edition = "2021"
@@ -24,6 +24,6 @@ anyhow = "1"
 regex = "1"
 base64 = "0.22"
 
-# 升级助手要等旧进程退出，需要进程同步句柄；只在 Windows 上编
+# 升级助手要等旧进程退出，需要进程同步句柄；窗口标题栏配色走 DWM
 [target.'cfg(windows)'.dependencies]
-windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_System_Threading"] }
+windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_System_Threading", "Win32_Graphics_Dwm", "Win32_System_LibraryLoader"] }

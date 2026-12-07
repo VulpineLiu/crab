@@ -1,6 +1,6 @@
 import { Input } from '@/components/ui/input'
 import { Icon } from '@/components/ui/icon'
-import type { Note, NoteFilter } from '@/lib/api'
+import type { Note, NoteFilter, UpdateInfo } from '@/lib/api'
 import { useI18n } from '@/lib/i18n'
 import { plainText } from '@/lib/markdown'
 
@@ -14,6 +14,10 @@ interface Props {
   onNew: () => void
   dense: boolean
   onToggleDense: () => void
+  /** 启动时自动检查到的新版本；为 null 就不占位置 */
+  update: UpdateInfo | null
+  onOpenUpdate: () => void
+  onDismissUpdate: () => void
 }
 
 function highlight(text: string, query: string) {
@@ -23,8 +27,19 @@ function highlight(text: string, query: string) {
   return parts.map((p, i) => p.toLowerCase() === query.trim().toLowerCase() ? <mark key={i}>{p}</mark> : <span key={i}>{p}</span>)
 }
 
-export function NoteList({ notes, filter, query, onQuery, selectedId, onSelect, onNew, dense, onToggleDense }: Props) {
+export function NoteList({ notes, filter, query, onQuery, selectedId, onSelect, onNew, dense, onToggleDense, update, onOpenUpdate, onDismissUpdate }: Props) {
   const { t } = useI18n()
+
+  // 提示条只放一行：更新说明可能很长，详情留给设置里的排版块。
+  // 标题行（## 本次更新）只表示结构，摘要要取第一条真正的内容
+  const updateHint = (() => {
+    for (const line of (update?.notes || '').replace(/\r\n?/g, '\n').split('\n')) {
+      const text = line.trim()
+      if (!text || /^#{1,6}\s+/.test(text)) continue
+      return text.replace(/^[-*+·•]\s+/, '').replace(/^\d+[.)]\s+/, '').replace(/[*`]/g, '')
+    }
+    return t('update.sub')
+  })()
 
   const timeAgo = (iso: string) => {
     const diff = Date.now() - new Date(iso).getTime()
@@ -79,6 +94,17 @@ export function NoteList({ notes, filter, query, onQuery, selectedId, onSelect, 
           />
         </div>
       </div>
+      {update?.has_update && (
+        <div className="update-banner" role="status">
+          <span className="update-banner-mark">✦</span>
+          <button className="update-banner-main" onClick={onOpenUpdate}>
+            <span className="update-banner-title">{t('update.available', { version: update.latest })}</span>
+            <span className="update-banner-sub">{updateHint}</span>
+          </button>
+          <button className="update-banner-cta" onClick={onOpenUpdate}>{t('update.view')}</button>
+          <button className="update-banner-x" onClick={onDismissUpdate} title={t('update.dismiss')} aria-label={t('update.dismiss')}>×</button>
+        </div>
+      )}
       <div className={`list-scroll ${dense ? 'dense' : ''}`}>
         {notes.length === 0 && (
           <div className="empty-state" style={{ padding: '40px 10px' }}>

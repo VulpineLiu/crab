@@ -6,7 +6,7 @@ import { Editor } from '@/components/Editor'
 import { SettingsDialog } from '@/components/SettingsDialog'
 import { I18nProvider, useI18n, type Lang } from '@/lib/i18n'
 import { setAssetRoot } from '@/lib/assets'
-import { commands, type Heading, type Note, type NoteCounts, type NoteFilter, type Settings, type SyncStatus, type Tag } from '@/lib/api'
+import { commands, type Heading, type Note, type NoteCounts, type NoteFilter, type Settings, type SyncStatus, type Tag, type UpdateInfo } from '@/lib/api'
 import { extractTags, mergeTags, stripTag } from '@/lib/tags'
 
 const defaultSettings: Settings = {
@@ -39,6 +39,10 @@ function Workspace({ onLanguageChange }: { onLanguageChange: (lang: Lang) => voi
     try { return localStorage.getItem('crab.listDense') === '1' } catch { return false }
   })
   const [settingsOpen, setSettingsOpen] = useState(false)
+  // 启动自查的结果：有更新就在首页面板挂一条提示，关掉后本次运行不再打扰
+  const [update, setUpdate] = useState<UpdateInfo | null>(null)
+  const [checkingUpdate, setCheckingUpdate] = useState(false)
+  const [updateDismissed, setUpdateDismissed] = useState(false)
   const [toast, setToast] = useState('')
   const pending = useRef<Partial<Note>>({})
   const timer = useRef<number | null>(null)
@@ -49,6 +53,25 @@ function Workspace({ onLanguageChange }: { onLanguageChange: (lang: Lang) => voi
     setToast(msg)
     window.setTimeout(() => setToast(''), 2600)
   }, [])
+
+  /** silent = 启动自查：失败不出声，没网或 release 分支还没建都很常见 */
+  const checkUpdate = useCallback(async (silent = false) => {
+    setCheckingUpdate(true)
+    try {
+      setUpdate(await commands.checkUpdate())
+      return ''
+    } catch (e) {
+      return silent ? '' : String(e)
+    } finally {
+      setCheckingUpdate(false)
+    }
+  }, [])
+
+  useEffect(() => {
+    // 等首屏画完再查，别和首屏的数据库读取、Git 拉取抢时间
+    const id = window.setTimeout(() => { void checkUpdate(true) }, 1500)
+    return () => window.clearTimeout(id)
+  }, [checkUpdate])
 
   const refreshNotes = useCallback(async () => {
     let list: Note[]
@@ -97,6 +120,8 @@ function Workspace({ onLanguageChange }: { onLanguageChange: (lang: Lang) => voi
     document.documentElement.dataset.theme = settings.theme
     document.documentElement.dataset.density = settings.density
     document.documentElement.lang = settings.language === 'en' ? 'en' : 'zh-CN'
+    // 原生标题栏与窗口底色是系统画的，CSS 管不到，得单独告诉窗口
+    void commands.setWindowChrome(settings.theme)
   }, [settings.theme, settings.density, settings.language])
 
   const doSync = useCallback(async (showToast = true) => {
@@ -271,6 +296,9 @@ function Workspace({ onLanguageChange }: { onLanguageChange: (lang: Lang) => voi
           onNew={() => void newNote()}
           dense={dense}
           onToggleDense={toggleDense}
+          update={update?.has_update && !updateDismissed ? update : null}
+          onOpenUpdate={() => { setUpdateDismissed(false); setSettingsOpen(true) }}
+          onDismissUpdate={() => setUpdateDismissed(true)}
         />
         <Editor
           note={note}
@@ -318,6 +346,9 @@ function Workspace({ onLanguageChange }: { onLanguageChange: (lang: Lang) => voi
         sync={sync}
         syncing={syncing}
         onSyncNow={() => void doSync()}
+        update={update}
+        checking={checkingUpdate}
+        onCheckUpdate={() => checkUpdate(false)}
       />
       {toast && <div style={{ position: 'fixed', bottom: 22, left: '50%', transform: 'translateX(-50%)', padding: '9px 18px', background: 'var(--ll-ink)', color: 'var(--ll-paper)', borderRadius: '8px 14px 9px 13px', fontSize: 13, zIndex: 2000, boxShadow: '3px 3px 0 color-mix(in srgb, var(--ll-marker) 70%, transparent)' }}>{toast}</div>}
     </InkProvider>

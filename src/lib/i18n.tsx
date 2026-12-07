@@ -123,9 +123,15 @@ const zh = {
   'settings.installing': '正在安装…',
   'settings.upToDate': '已是最新版本（远端 v{version}）。',
   'settings.newVersion': '新版本 v{version}',
+  'settings.noNotes': '这个版本没有填写更新说明。',
   'settings.cancel': '取消',
   'settings.save': '保存',
   'settings.saving': '保存中…',
+
+  'update.available': '发现新版本 v{version}',
+  'update.sub': '点击查看更新内容',
+  'update.view': '查看更新',
+  'update.dismiss': '本次不再提示',
 
   'toast.created': '已创建新笔记',
   'toast.synced': '同步完成',
@@ -264,9 +270,15 @@ const en: Record<TKey, string> = {
   'settings.installing': 'Installing…',
   'settings.upToDate': 'You are up to date (remote v{version}).',
   'settings.newVersion': 'New version v{version}',
+  'settings.noNotes': 'No release notes for this version.',
   'settings.cancel': 'Cancel',
   'settings.save': 'Save',
   'settings.saving': 'Saving…',
+
+  'update.available': 'Version v{version} is available',
+  'update.sub': 'See what changed',
+  'update.view': 'View update',
+  'update.dismiss': 'Not now',
 
   'toast.created': 'Note created',
   'toast.synced': 'Sync complete',

@@ -196,6 +196,41 @@ button, input, textarea { font-family: inherit; }
 .list-sub { font-size: 11px; color: var(--ll-ink-muted); margin-top: 2px; }
 .list-scroll { flex: 1; overflow-y: auto; padding: 8px; }
 
+/* 首页面板的更新提示：贴在列表顶上的一张便签 */
+.update-banner {
+  display: flex; align-items: center; gap: 9px;
+  margin: 10px 10px 0; padding: 9px 9px 9px 12px;
+  border: 1.5px dashed var(--ll-marker);
+  border-radius: 7px 13px 8px 12px;
+  background: color-mix(in srgb, var(--ll-marker) 12%, var(--ll-paper));
+  animation: update-in .22s ease-out;
+}
+.update-banner-mark { color: var(--ll-marker); font-size: 13px; line-height: 1; flex: none; }
+.update-banner-main {
+  flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 1px;
+  border: 0; background: transparent; padding: 0; cursor: pointer; text-align: left; color: var(--ll-ink);
+}
+.update-banner-title { font-size: 12px; font-weight: 700; }
+.update-banner-sub {
+  font-size: 10.5px; color: var(--ll-ink-muted);
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+}
+.update-banner-cta {
+  flex: none; font-size: 11px; font-weight: 700; padding: 3px 9px; cursor: pointer;
+  color: var(--ll-ink); background: var(--ll-hi);
+  border: 1.5px solid var(--ll-pencil-mark); border-radius: 6px 10px 7px 9px;
+}
+.update-banner-cta:hover { background: color-mix(in srgb, var(--ll-hi) 65%, var(--ll-marker)); }
+.update-banner-x {
+  flex: none; border: 0; background: transparent; color: var(--ll-ink-muted);
+  cursor: pointer; font-size: 15px; line-height: 1; padding: 3px 4px; border-radius: 5px;
+}
+.update-banner-x:hover { color: var(--ll-ink); background: color-mix(in srgb, var(--ll-hi) 45%, transparent); }
+@keyframes update-in {
+  from { opacity: 0; transform: translateY(-5px); }
+  to { opacity: 1; transform: none; }
+}
+
 .note-card {
   position: relative; display: block; width: 100%; text-align: left;
   padding: 11px 12px 10px; margin-bottom: 6px;
@@ -380,6 +415,30 @@ mark { background: var(--ll-hi); color: var(--ll-ink); border-radius: 2px; }
 .field-input:focus { border-color: var(--ll-ink-you); box-shadow: 2px 2px 0 color-mix(in srgb, var(--ll-hi) 60%, transparent); }
 .segmented { display: flex; gap: 6px; }
 .field-input.field-num { width: 78px; }
+
+/* 更新说明：release notes 是纯文本，按行渲染成标题/列表/段落 */
+.update-notes {
+  margin-top: 8px; padding: 9px 11px; max-height: 190px; overflow-y: auto;
+  border: 1.5px dashed var(--ll-pencil-mark);
+  border-radius: 8px 13px 9px 12px;
+  background: var(--ll-paper-shade);
+}
+.update-notes-title { font-size: 11.5px; font-weight: 700; margin-bottom: 5px; }
+.update-notes-empty { font-size: 11px; color: var(--ll-ink-muted); margin: 0; }
+.release-notes { font-size: 11.5px; line-height: 1.65; color: var(--ll-ink-soft); }
+.release-notes p { margin: 0 0 5px; }
+.release-notes p:last-child { margin-bottom: 0; }
+.release-notes-head { font-weight: 700; color: var(--ll-ink); margin-top: 8px; }
+.release-notes-head:first-child { margin-top: 0; }
+.release-notes ul, .release-notes ol { margin: 0 0 6px; padding-left: 18px; }
+.release-notes ul:last-child, .release-notes ol:last-child { margin-bottom: 0; }
+.release-notes li { margin: 1px 0; }
+.release-notes strong { color: var(--ll-ink); }
+.release-notes code {
+  font-family: var(--font-mono); font-size: .92em;
+  background: var(--ll-paper); border: 1px solid var(--ll-pencil-mark);
+  border-radius: 3px; padding: 0 3px;
+}
 
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { transition-duration: .01ms !important; animation-duration: .01ms !important; }

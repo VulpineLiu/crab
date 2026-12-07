@@ -6,6 +6,7 @@ import {
   Dialog, DialogBody, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle,
 } from '@/components/ui/dialog'
 import { commands, type Settings, type SyncStatus, type UpdateInfo } from '@/lib/api'
+import { ReleaseNotes } from '@/components/ReleaseNotes'
 import { useI18n, type Lang } from '@/lib/i18n'
 
 interface Props {
@@ -16,16 +17,19 @@ interface Props {
   sync: SyncStatus
   syncing: boolean
   onSyncNow: () => void
+  /** 启动时已经查过一次，结果由 App 持有，打开设置直接显示 */
+  update: UpdateInfo | null
+  checking: boolean
+  /** 手动检查：返回错误文案，成功返回空串 */
+  onCheckUpdate: () => Promise<string>
 }
 
-export function SettingsDialog({ open, onOpenChange, settings, onSave, sync, syncing, onSyncNow }: Props) {
+export function SettingsDialog({ open, onOpenChange, settings, onSave, sync, syncing, onSyncNow, update, checking, onCheckUpdate }: Props) {
   const { t, locale } = useI18n()
   const [draft, setDraft] = useState(settings)
   const [saving, setSaving] = useState(false)
   const [version, setVersion] = useState('')
-  const [update, setUpdate] = useState<UpdateInfo | null>(null)
   const [updateError, setUpdateError] = useState('')
-  const [checking, setChecking] = useState(false)
   const [installing, setInstalling] = useState(false)
 
   // 对话框是程序化打开的（侧栏按钮），Radix 不会触发 onOpenChange，
@@ -37,7 +41,6 @@ export function SettingsDialog({ open, onOpenChange, settings, onSave, sync, syn
   useEffect(() => {
     if (!open) return
     setDraft(latest.current)
-    setUpdate(null)
     setUpdateError('')
   }, [open])
 
@@ -45,16 +48,19 @@ export function SettingsDialog({ open, onOpenChange, settings, onSave, sync, syn
     void commands.appVersion().then(setVersion).catch(() => setVersion(''))
   }, [])
 
+  // 更新说明排在设置最底下，从首页提示点进来时直接滚过去，省得用户自己找
+  useEffect(() => {
+    if (!open || !update?.has_update) return
+    const id = window.setTimeout(() => {
+      document.querySelector('.update-notes')?.scrollIntoView({ block: 'center', behavior: 'smooth' })
+    }, 80)
+    return () => window.clearTimeout(id)
+  }, [open, update])
+
   const checkUpdate = async () => {
-    setChecking(true)
     setUpdateError('')
-    try {
-      const info = await commands.checkUpdate()
-      setUpdate(info)
-    } catch (e) {
-      setUpdate(null)
-      setUpdateError(String(e))
-    } finally { setChecking(false) }
+    const error = await onCheckUpdate()
+    if (error) setUpdateError(error)
   }
 
   const installUpdate = async () => {
@@ -70,7 +76,7 @@ export function SettingsDialog({ open, onOpenChange, settings, onSave, sync, syn
   }
 
   const openDialog = (v: boolean) => {
-    if (v) { setDraft(settings); setUpdate(null); setUpdateError('') }
+    if (v) { setDraft(settings); setUpdateError('') }
     onOpenChange(v)
   }
 
@@ -179,11 +185,11 @@ export function SettingsDialog({ open, onOpenChange, settings, onSave, sync, syn
               <label className="field-label">{t('settings.update')}</label>
               <div style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
                 <span style={{ fontSize: 12 }}>{t('settings.currentVersion')} <strong>v{version || '—'}</strong></span>
-                <Button size="xs" variant="outline" onClick={checkUpdate} disabled={checking}>
+                <Button size="xs" variant="outline" onClick={() => void checkUpdate()} disabled={checking}>
                   {checking ? t('settings.checking') : t('settings.check')}
                 </Button>
                 {update?.has_update && (
-                  <Button size="xs" onClick={installUpdate} disabled={installing}>
+                  <Button size="xs" onClick={() => void installUpdate()} disabled={installing}>
                     {installing ? t('settings.installing') : t('settings.upgradeTo', { version: update.latest })}
                   </Button>
                 )}
@@ -192,10 +198,15 @@ export function SettingsDialog({ open, onOpenChange, settings, onSave, sync, syn
                 <p style={{ fontSize: 11, color: 'var(--ll-ink-muted)', margin: '6px 0 0' }}>{t('settings.upToDate', { version: update.latest })}</p>
               )}
               {update?.has_update && (
-                <p style={{ fontSize: 11, color: 'var(--ll-ink-muted)', margin: '6px 0 0' }}>
-                  {t('settings.newVersion', { version: update.latest })}{update.size > 0 ? ` · ${(update.size / 1048576).toFixed(1)} MB` : ''}
-                  {update.notes ? ` · ${update.notes}` : ''}
-                </p>
+                <div className="update-notes">
+                  <div className="update-notes-title">
+                    {t('settings.newVersion', { version: update.latest })}
+                    {update.size > 0 ? ` · ${(update.size / 1048576).toFixed(1)} MB` : ''}
+                  </div>
+                  {update.notes
+                    ? <ReleaseNotes text={update.notes} />
+                    : <p className="update-notes-empty">{t('settings.noNotes')}</p>}
+                </div>
               )}
               {updateError && <p style={{ fontSize: 11, color: 'var(--ll-red)', margin: '6px 0 0' }}>{updateError}</p>}
             </div>

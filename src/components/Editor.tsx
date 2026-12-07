@@ -329,16 +329,22 @@ export function Editor({ note, headings, onUpdate, onTogglePin, onToggleArchive,
           }}
           placeholder={t('app.untitled')}
         />
-        <button className={`icon-btn ${note.pinned ? 'active' : ''}`} onClick={onTogglePin} title={note.pinned ? t('editor.unpin') : t('editor.pin')}><Icon name="bookmark" size={15} /></button>
-        <button className="icon-btn" onClick={onToggleArchive} title={note.archived ? t('editor.unarchive') : t('editor.archive')}><Icon name="archive" size={15} /></button>
-        <button className="icon-btn" onClick={() => onExport('md')} title={t('editor.export')}><Icon name="folder" size={15} /></button>
+        {/* 废纸篓里的笔记只有「恢复」和「彻底删除」两个动作，别的先把空间让出来；
+            归档里的笔记不参与置顶，按钮也一并收掉 */}
         {note.trashed ? (
           <>
             <Button size="xs" variant="outline" onClick={onRestore}>{t('editor.restore')}</Button>
             <Button size="xs" variant="destructive" onClick={() => setConfirmPurge(true)}>{t('editor.purge')}</Button>
           </>
         ) : (
-          <button className="icon-btn" onClick={onDelete} title={t('editor.trash')}><Icon name="trash" size={15} /></button>
+          <>
+            {!note.archived && (
+              <button className={`icon-btn ${note.pinned ? 'active' : ''}`} onClick={onTogglePin} title={note.pinned ? t('editor.unpin') : t('editor.pin')}><Icon name="bookmark" size={15} /></button>
+            )}
+            <button className="icon-btn" onClick={onToggleArchive} title={note.archived ? t('editor.unarchive') : t('editor.archive')}><Icon name="archive" size={15} /></button>
+            <button className="icon-btn" onClick={() => onExport('md')} title={t('editor.export')}><Icon name="folder" size={15} /></button>
+            <button className="icon-btn" onClick={onDelete} title={t('editor.trash')}><Icon name="trash" size={15} /></button>
+          </>
         )}
       </div>
 
