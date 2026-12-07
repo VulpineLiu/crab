@@ -3,7 +3,7 @@ mod db;
 mod markdown;
 mod models;
 mod sync;
-mod updater;
+pub mod updater;
 
 use commands::AppState;
 use db::Db;
@@ -38,6 +38,7 @@ pub fn run() {
     let db = Db::open(&dir.join("crab.db")).expect("无法打开 Crab 数据库");
     let _ = db.seed_tags();
     let _ = db.backfill_content_tags();
+    updater::cleanup_helpers(&dir);
 
     tauri::Builder::default()
         .manage(AppState { db, data_dir: dir })
@@ -66,6 +67,7 @@ pub fn run() {
             commands::resolve_conflict,
             commands::export_note,
             commands::open_attachment,
+            commands::reveal_path,
             commands::assets_root,
             commands::save_image,
             commands::image_data,

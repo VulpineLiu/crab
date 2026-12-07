@@ -2,5 +2,9 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 fn main() {
+    // 升级助手模式：等旧进程退出、静默安装、再拉起新版本，不初始化界面
+    if crab_lib::updater::run_helper_if_needed() {
+        return;
+    }
     crab_lib::run()
 }

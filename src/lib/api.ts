@@ -257,15 +257,17 @@ function mockInvoke(cmd: string, args: any = {}): Promise<any> {
       }
       case 'export_note': {
         const n = s.notes.find((x) => x.id === args.id)
-        if (!n) return false
+        if (!n) return ''
         const fmt = args.format || 'md'
         const body = fmt === 'md' ? n.content : fmt === 'txt' ? n.content.replace(/[#*`>]/g, '') : `<h1>${n.title}</h1><pre>${n.content}</pre>`
         const blob = new Blob([body], { type: 'text/plain;charset=utf-8' })
         const a = document.createElement('a')
         a.href = URL.createObjectURL(blob); a.download = `${n.title || 'note'}.${fmt}`; a.click()
         URL.revokeObjectURL(a.href)
-        return true
+        // 浏览器里没法真的打开文件夹，返回一个像路径的字符串供调用方提示
+        return `Crab Exports/${n.title || 'note'}.${fmt}`
       }
+      case 'reveal_path': return true
       case 'get_settings': return s.settings
       case 'update_settings': { Object.assign(s.settings, args.patch); save(); return s.settings }
       case 'sync_status': return s.sync
@@ -317,7 +319,8 @@ export const commands = {
   deleteTag: (name: string) => api('delete_tag', { name }),
   searchNotes: (query: string) => api<Note[]>('search_notes', { query }),
   getOutline: (id: string) => api<Heading[]>('get_outline', { id }),
-  exportNote: (id: string, format: string) => api('export_note', { id, format }),
+  exportNote: (id: string, format: string) => api<string>('export_note', { id, format }),
+  revealPath: (path: string) => api('reveal_path', { path }),
   getSettings: () => api<Settings>('get_settings'),
   updateSettings: (patch: Partial<Settings>) => api<Settings>('update_settings', { patch }),
   syncStatus: () => api<SyncStatus>('sync_status'),

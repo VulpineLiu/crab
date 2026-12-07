@@ -136,9 +136,8 @@ pub fn asset_path(settings: &Settings, data_dir: &Path, file: &str) -> Result<Pa
 
 /// 升级日志：写在数据目录里，出问题时有据可查
 #[cfg(target_os = "windows")]
-fn log_line(data_dir: &Path, msg: &str) {
+fn log_line(path: &Path, msg: &str) {
     use std::io::Write;
-    let path = data_dir.join("update.log");
     let line = format!("{} {}\n", chrono::Utc::now().to_rfc3339(), msg);
     if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(path) {
         let _ = f.write_all(line.as_bytes());
@@ -161,70 +160,148 @@ fn stage_setup(path: &Path) -> Result<PathBuf> {
     Ok(target)
 }
 
-/// 生成升级助手脚本：等当前进程退出 → 静默安装 → 重新拉起新版本。
+/// 复制一份自身当助手。
 ///
-/// 之前用 cmd 批处理里的 `start`，而 `start` 会走 ShellExecute：
-/// 路径稍不合规就弹「Windows 找不到 …」的系统对话框，批处理还按本地
-/// 代码页解析，中文用户名会乱码。PowerShell 的 Start-Process 直接调
-/// CreateProcess，参数以数组传入，不用拼引号，路径也能用 UTF-16。
+/// 不能直接复用安装目录里的 exe：安装包马上要覆盖它，正在运行的实例会把文件锁住。
+/// 也不放 `%TEMP%`——「程序把自己复制到临时目录再执行」本身就是杀软的另一个敏感特征。
+/// 放在应用自己的数据目录里，行为看起来就是一次普通的自我更新。
 #[cfg(target_os = "windows")]
-fn helper_script(install_cmd: &str, exe: &str, pid: u32, log: &str) -> String {
-    let mut s = String::new();
-    let log = log.replace('\'', "''");
-    let mark = |s: &mut String, msg: &str| {
-        s.push_str(&format!("Add-Content -LiteralPath '{}' -Value ('{} ' + (Get-Date -Format o))\n", log, msg));
+fn stage_helper(data_dir: &Path) -> Result<PathBuf> {
+    let current = std::env::current_exe().map_err(|e| anyhow!("无法定位当前程序：{}", e))?;
+    std::fs::create_dir_all(data_dir)?;
+    let target = data_dir.join("crab-update-helper.exe");
+    let _ = std::fs::remove_file(&target);
+    if std::fs::copy(&current, &target).is_ok() {
+        return Ok(target);
+    }
+    // 上一轮的助手还占着这个文件名时，换一个带进程号的
+    let alt = data_dir.join(format!("crab-update-helper-{}.exe", std::process::id()));
+    std::fs::copy(&current, &alt).map_err(|e| anyhow!("无法准备升级助手：{}", e))?;
+    Ok(alt)
+}
+
+/// 启动时清掉上一轮留下的助手副本（正在运行的那个删不掉，忽略即可）
+#[cfg(target_os = "windows")]
+pub fn cleanup_helpers(data_dir: &Path) {
+    let Ok(entries) = std::fs::read_dir(data_dir) else { return };
+    for entry in entries.flatten() {
+        let name = entry.file_name().to_string_lossy().to_string();
+        if name.starts_with("crab-update-helper") && name.ends_with(".exe") {
+            let _ = std::fs::remove_file(entry.path());
+        }
+    }
+}
+
+#[cfg(not(target_os = "windows"))]
+pub fn cleanup_helpers(_data_dir: &Path) {}
+
+/* ------------------------------------------------------------------ */
+/* 安装：让 Crab 自己当升级助手，不经过任何脚本解释器                        */
+/* ------------------------------------------------------------------ */
+
+/// 升级助手模式的命令行标记。
+///
+/// 之前是生成一段脚本交给系统解释器执行（隐藏窗口 + 编码命令），火绒这类安全软件
+/// 把这种行为直接判成高危并拦截，升级就卡死在那里。现在改成 Crab 自己当助手：
+/// 复制一份自身，用这个标记重新启动，父进程退出后由它跑静默安装、再拉起新版本。
+/// 全程只有一个已签名的程序在动，没有解释器参与。
+pub const HELPER_FLAG: &str = "--crab-apply-update";
+
+/// 等某个进程退出。用 `OpenProcess` 拿同步句柄，比轮询进程列表省事，
+/// 也不会因为进程名相同而认错。拿不到句柄说明它已经不在了。
+#[cfg(target_os = "windows")]
+fn wait_for_exit(pid: u32, timeout_ms: u32) -> bool {
+    use windows_sys::Win32::Foundation::{CloseHandle, WAIT_OBJECT_0};
+    use windows_sys::Win32::System::Threading::{OpenProcess, WaitForSingleObject, PROCESS_SYNCHRONIZE};
+    unsafe {
+        let handle = OpenProcess(PROCESS_SYNCHRONIZE, 0, pid);
+        if handle.is_null() {
+            return true;
+        }
+        let r = WaitForSingleObject(handle, timeout_ms);
+        CloseHandle(handle);
+        r == WAIT_OBJECT_0
+    }
+}
+
+/// 解析 `--crab-apply-update <setup> <pid> <exe> <log>`
+#[cfg(target_os = "windows")]
+fn parse_helper_args(args: &[String]) -> Option<(PathBuf, u32, PathBuf, PathBuf)> {
+    let pos = args.iter().position(|a| a == HELPER_FLAG)?;
+    let rest = &args[pos + 1..];
+    if rest.len() < 4 {
+        return None;
+    }
+    let pid = rest[1].parse::<u32>().ok()?;
+    Some((PathBuf::from(&rest[0]), pid, PathBuf::from(&rest[2]), PathBuf::from(&rest[3])))
+}
+
+/// 在 main 里最先调用：命中助手模式就跑完升级并返回 true，调用方直接退出，
+/// 不要再去初始化 Tauri（那会拉起 WebView，升级时完全没必要）。
+#[cfg(target_os = "windows")]
+pub fn run_helper_if_needed() -> bool {
+    let args: Vec<String> = std::env::args().collect();
+    let Some((setup, pid, exe, log)) = parse_helper_args(&args) else {
+        return false;
     };
-    s.push_str("$ErrorActionPreference = 'SilentlyContinue'\n");
-    mark(&mut s, "helper start");
-    s.push_str(&format!("$p = Get-Process -Id {} -ErrorAction SilentlyContinue\n", pid));
-    s.push_str("while ($p -and -not $p.HasExited) { Start-Sleep -Milliseconds 200; $p.Refresh() }\n");
-    mark(&mut s, "app exited");
-    s.push_str("Start-Sleep -Milliseconds 500\n");
-    s.push_str("try {\n");
-    s.push_str(install_cmd);
-    s.push_str("\n} catch { }\n");
-    mark(&mut s, "install done");
-    s.push_str("Start-Sleep -Milliseconds 900\n");
+    apply_update(&setup, pid, &exe, &log);
+    true
+}
+
+#[cfg(not(target_os = "windows"))]
+pub fn run_helper_if_needed() -> bool {
+    false
+}
+
+#[cfg(target_os = "windows")]
+fn apply_update(setup: &Path, pid: u32, exe: &Path, log: &Path) {
+    log_line(log, "helper start");
+    // 安装包要覆盖正在运行的 exe，文件锁没放开就会装失败，所以先等旧进程走完
+    let exited = wait_for_exit(pid, 30_000);
+    log_line(log, &format!("app exited={} pid={}", exited, pid));
+    std::thread::sleep(std::time::Duration::from_millis(500));
+
+    let is_msi = setup
+        .extension()
+        .and_then(|e| e.to_str())
+        .map(|e| e.eq_ignore_ascii_case("msi"))
+        .unwrap_or(false);
+    let status = if is_msi {
+        std::process::Command::new("msiexec")
+            .arg("/i")
+            .arg(setup)
+            .args(["/qn", "/norestart"])
+            .status()
+    } else {
+        std::process::Command::new(setup).arg("/S").status()
+    };
+    match &status {
+        Ok(s) => log_line(log, &format!("install done code={:?}", s.code())),
+        Err(e) => log_line(log, &format!("install failed: {}", e)),
+    }
+    std::thread::sleep(std::time::Duration::from_millis(900));
+
     // 装完立刻拉起偶尔会被残留的文件锁挡住，失败就重试几次
-    s.push_str("$ok = $false\n");
-    s.push_str("for ($i = 0; $i -lt 8 -and -not $ok; $i++) {\n");
-    s.push_str("  try {\n");
-    s.push_str(&format!("    $c = Start-Process -FilePath '{}' -PassThru\n", exe.replace('\'', "''")));
-    s.push_str("    Start-Sleep -Milliseconds 2500\n");
-    s.push_str("    if ($c -and -not $c.HasExited) { $ok = $true; ");
-    s.push_str(&format!("Add-Content -LiteralPath '{}' -Value (\"relaunch ok pid=$($c.Id) \" + (Get-Date -Format o))", log));
-    s.push_str(" } else { ");
-    s.push_str(&format!("Add-Content -LiteralPath '{}' -Value (\"relaunch exited code=$($c.ExitCode) \" + (Get-Date -Format o))", log));
-    s.push_str(" }\n");
-    s.push_str("  } catch { ");
-    s.push_str(&format!("Add-Content -LiteralPath '{}' -Value (\"relaunch failed: $($_.Exception.Message) \" + (Get-Date -Format o))", log));
-    s.push_str("; Start-Sleep -Milliseconds 1200 }\n");
-    s.push_str("}\n");
-    s
-}
-
-/// `-EncodedCommand` 要的是 UTF-16LE 的 base64，这样路径里有中文也不会乱码
-#[cfg(target_os = "windows")]
-fn encode_ps(script: &str) -> String {
-    use base64::{engine::general_purpose::STANDARD, Engine as _};
-    let mut bytes = Vec::with_capacity(script.len() * 2);
-    for unit in script.encode_utf16() {
-        bytes.extend_from_slice(&unit.to_le_bytes());
+    for attempt in 0..8 {
+        match std::process::Command::new(exe).spawn() {
+            Ok(mut child) => {
+                std::thread::sleep(std::time::Duration::from_millis(2500));
+                match child.try_wait() {
+                    Ok(None) => {
+                        log_line(log, &format!("relaunch ok pid={} attempt={}", child.id(), attempt));
+                        return;
+                    }
+                    Ok(Some(s)) => {
+                        log_line(log, &format!("relaunch exited code={:?} attempt={}", s.code(), attempt))
+                    }
+                    Err(e) => log_line(log, &format!("relaunch wait error: {} attempt={}", e, attempt)),
+                }
+            }
+            Err(e) => log_line(log, &format!("relaunch spawn failed: {} attempt={}", e, attempt)),
+        }
+        std::thread::sleep(std::time::Duration::from_millis(1200));
     }
-    STANDARD.encode(bytes)
-}
-
-#[cfg(target_os = "windows")]
-fn powershell_exe() -> PathBuf {
-    if let Ok(root) = std::env::var("SystemRoot") {
-        let p = Path::new(&root)
-            .join("System32")
-            .join("WindowsPowerShell")
-            .join("v1.0")
-            .join("powershell.exe");
-        if p.exists() { return p; }
-    }
-    PathBuf::from("powershell")
+    log_line(log, "relaunch gave up");
 }
 
 pub fn install(path: &Path, data_dir: &Path) -> Result<()> {
@@ -256,108 +333,112 @@ pub fn install(path: &Path, data_dir: &Path) -> Result<()> {
 #[cfg(target_os = "windows")]
 fn install_with_exe(path: &Path, data_dir: &Path, exe: &str) -> Result<()> {
     use std::os::windows::process::CommandExt;
-    // 只用 CREATE_NO_WINDOW：加 DETACHED_PROCESS 时 PowerShell 会启动即失败，
-    // 而 GUI 进程本来没有控制台，子进程不会闪窗。
+    // 助手是 GUI 进程，本来就没有控制台，加这个只是确保不会闪一下
     const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 
-    {
-        let setup = stage_setup(path)?;
-        let setup_arg = setup.to_string_lossy().replace('\'', "''");
-        let is_msi = path
-            .extension()
-            .and_then(|e| e.to_str())
-            .map(|e| e.eq_ignore_ascii_case("msi"))
-            .unwrap_or(false);
-        // 静默安装：NSIS 走 /S，MSI 走 msiexec /qn，全程无向导
-        let install_cmd = if is_msi {
-            format!("  Start-Process -FilePath 'msiexec' -ArgumentList '/i','{}','/qn','/norestart' -Wait", setup_arg)
-        } else {
-            format!("  Start-Process -FilePath '{}' -ArgumentList '/S' -Wait", setup_arg)
-        };
-        let pid = std::process::id();
-        let script = helper_script(&install_cmd, exe, pid, &data_dir.join("update-helper.log").to_string_lossy());
-        let encoded = encode_ps(&script);
-        log_line(data_dir, &format!("install: setup={} exe={} pid={}", setup.display(), exe, pid));
+    let setup = stage_setup(path)?;
+    let helper = stage_helper(data_dir)?;
+    let log = data_dir.join("update.log");
+    log_line(
+        &log,
+        &format!(
+            "install: setup={} helper={} exe={} pid={}",
+            setup.display(),
+            helper.display(),
+            exe,
+            std::process::id()
+        ),
+    );
 
-        let spawned = std::process::Command::new(powershell_exe())
-            .args([
-                "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass",
-                "-WindowStyle", "Hidden", "-EncodedCommand", encoded.as_str(),
-            ])
-            .creation_flags(CREATE_NO_WINDOW)
-            .spawn();
-
-        if let Err(e) = spawned {
-            // 没有 PowerShell 时退一步：直接静默装，装完用户手动打开
-            log_line(data_dir, &format!("install: powershell 不可用（{}），直接运行安装包", e));
-            std::process::Command::new(&setup)
-                .arg("/S")
-                .creation_flags(CREATE_NO_WINDOW)
-                .spawn()
-                .map_err(|e| anyhow!("无法启动安装程序：{}", e))?;
-        }
-    }
+    std::process::Command::new(&helper)
+        .arg(HELPER_FLAG)
+        .arg(&setup)
+        .arg(std::process::id().to_string())
+        .arg(exe)
+        .arg(&log)
+        .creation_flags(CREATE_NO_WINDOW)
+        .spawn()
+        .map_err(|e| anyhow!("无法启动升级助手：{}", e))?;
     Ok(())
 }
 
 #[cfg(all(test, target_os = "windows"))]
 mod tests {
     use super::*;
-    use base64::{engine::general_purpose::STANDARD, Engine as _};
 
-    /// 助手脚本要带上进程号与两条路径，单引号路径里的 ' 需要转义成 ''
+    /// 助手参数要按「标记 + 四条」解析，缺参数就当作普通启动
     #[test]
-    fn helper_script_waits_for_pid_and_quotes_paths() {
-        let script = helper_script(
-            "  Start-Process -FilePath 'C:\\a b\\o''brien\\Crab setup.exe' -ArgumentList '/S' -Wait",
-            "C:\\x\\crab.exe",
-            42,
-            "C:\\tmp\\helper.log",
-        );
-        assert!(script.contains("-Id 42"), "{}", script);
-        assert!(script.contains("while ($p -and -not $p.HasExited)"), "{}", script);
-        assert!(script.contains("C:\\x\\crab.exe"), "{}", script);
-        assert!(script.contains("C:\\a b\\o''brien\\Crab setup.exe"), "{}", script);
-        assert!(!script.contains("start \"\""), "不应该再出现 cmd 的 start");
+    fn helper_args_are_parsed() {
+        let args: Vec<String> = [
+            "C:\\Crab\\crab.exe",
+            HELPER_FLAG,
+            "C:\\t\\setup.exe",
+            "4321",
+            "C:\\Crab\\crab.exe",
+            "C:\\d\\update.log",
+        ]
+        .iter()
+        .map(|s| s.to_string())
+        .collect();
+        let (setup, pid, exe, log) = parse_helper_args(&args).expect("应该解析成功");
+        assert_eq!(setup, PathBuf::from("C:\\t\\setup.exe"));
+        assert_eq!(pid, 4321);
+        assert_eq!(exe, PathBuf::from("C:\\Crab\\crab.exe"));
+        assert_eq!(log, PathBuf::from("C:\\d\\update.log"));
     }
 
-    /// -EncodedCommand 必须是 UTF-16LE 的 base64，否则中文路径会乱码
     #[test]
-    fn encoded_command_roundtrips_unicode() {
-        let script = helper_script(
-            "  Start-Process -FilePath 'C:\\用户\\Crab 安装包.exe' -ArgumentList '/S' -Wait",
-            "C:\\用户\\crab.exe",
-            7,
-            "C:\\tmp\\helper.log",
-        );
-        let bytes = STANDARD.decode(encode_ps(&script)).unwrap();
-        let units: Vec<u16> = bytes.chunks(2).map(|c| u16::from_le_bytes([c[0], c[1]])).collect();
-        assert_eq!(String::from_utf16(&units).unwrap(), script);
+    fn missing_args_do_not_trigger_helper() {
+        let short: Vec<String> = ["crab.exe", HELPER_FLAG, "only-one"]
+            .iter()
+            .map(|s| s.to_string())
+            .collect();
+        assert!(parse_helper_args(&short).is_none());
+        let plain: Vec<String> = ["crab.exe"].iter().map(|s| s.to_string()).collect();
+        assert!(parse_helper_args(&plain).is_none());
     }
-}
 
-#[cfg(all(test, target_os = "windows"))]
-mod smoke {
-    use super::*;
-    use std::os::windows::process::CommandExt;
-
-    /// 冒烟：确认 `-EncodedCommand` 传进去的脚本真的被执行到（编码错了会静默失败）
+    /// 自己还活着时必须等到超时：提前返回会导致安装时撞文件锁
     #[test]
-    fn encoded_command_actually_runs() {
-        let marker = std::env::temp_dir().join(format!("crab-ps-{}.txt", uuid::Uuid::new_v4()));
-        let script = format!("Set-Content -Path '{}' -Value 'ok' -Encoding utf8\n", marker.display());
-        let encoded = encode_ps(&script);
-        let status = std::process::Command::new(powershell_exe())
-            .args([
-                "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass",
-                "-WindowStyle", "Hidden", "-EncodedCommand", encoded.as_str(),
-            ])
-            .creation_flags(0x0800_0000)
-            .status()
-            .expect("无法启动 shell");
-        assert!(status.success(), "shell 退出码异常：{:?}", status.code());
-        let text = std::fs::read_to_string(&marker).unwrap_or_default();
-        let _ = std::fs::remove_file(&marker);
-        assert!(text.contains("ok"), "脚本没有真正执行，marker={:?}", text);
+    fn wait_for_exit_times_out_on_live_process() {
+        assert!(!wait_for_exit(std::process::id(), 150));
+    }
+
+    /// 进程号不存在时立刻返回，不用干等 30 秒
+    #[test]
+    fn wait_for_exit_returns_immediately_for_missing_pid() {
+        let started = std::time::Instant::now();
+        assert!(wait_for_exit(0x7FFF_FFF0, 5_000));
+        assert!(started.elapsed() < std::time::Duration::from_secs(2));
+    }
+
+    /// 助手副本要落在数据目录，内容与原程序一致
+    #[test]
+    fn helper_copy_lands_in_data_dir() {
+        let dir = std::env::temp_dir().join(format!("crab-helper-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let helper = stage_helper(&dir).unwrap();
+        assert_eq!(helper.parent().unwrap(), dir.as_path());
+        let me = std::fs::metadata(std::env::current_exe().unwrap()).unwrap().len();
+        let copied = std::fs::metadata(&helper).unwrap().len();
+        assert_eq!(me, copied);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// 安装链路里不该再出现任何脚本解释器——安全软件拦的就是这个
+    #[test]
+    fn no_script_interpreter_left() {
+        let src = include_str!("updater.rs");
+        let code: String = src
+            .lines()
+            .filter(|l| !l.trim_start().starts_with("//"))
+            .collect::<Vec<_>>()
+            .join("\n");
+        let ps = ["power", "shell"].concat();
+        assert!(!code.to_lowercase().contains(&ps), "还有解释器残留");
+        let enc = ["Encoded", "Command"].concat();
+        assert!(!code.contains(&enc), "还有编码命令残留");
+        let old = ["helper", "_script"].concat();
+        assert!(!code.contains(&old), "还有脚本生成逻辑残留");
     }
 }

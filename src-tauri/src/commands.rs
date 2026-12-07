@@ -159,6 +159,26 @@ pub fn open_attachment(path: String) -> Result<(), String> {
     Ok(())
 }
 
+/// 在文件管理器里打开并选中某个文件（导出完成后让用户立刻看到结果）
+#[tauri::command]
+pub fn reveal_path(path: String) -> Result<(), String> {
+    #[cfg(target_os = "windows")]
+    {
+        use std::os::windows::process::CommandExt;
+        // explorer 只认 `/select,<路径>` 这一整段参数：交给 Command 自动加引号会被
+        // 拆成两个参数而失效，用 raw_arg 原样传；路径本身用双引号包住，空格才安全
+        std::process::Command::new("explorer")
+            .raw_arg(format!("/select,\"{}\"", path))
+            .spawn()
+            .map_err(|e| e.to_string())?;
+    }
+    #[cfg(target_os = "macos")]
+    {
+        std::process::Command::new("open").args(["-R", path.as_str()]).spawn().map_err(|e| e.to_string())?;
+    }
+    Ok(())
+}
+
 /* ------------------------------------------------------------------ */
 /* 页内图片：本地 assets 目录 + 相对路径引用，随笔记一起同步                */
 /* ------------------------------------------------------------------ */

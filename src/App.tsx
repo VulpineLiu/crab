@@ -287,7 +287,13 @@ function Workspace({ onLanguageChange }: { onLanguageChange: (lang: Lang) => voi
           onDelete={() => { void commands.deleteNote(note!.id).then(() => { notify(t('toast.trashed')); return refreshNotes() }) }}
           onRestore={() => { void commands.restoreNote(note!.id).then(() => refreshNotes()) }}
           onPurge={() => { void commands.purgeNote(note!.id).then(() => { setSelectedId(null); return refreshNotes() }) }}
-          onExport={(format) => { void commands.exportNote(note!.id, format).then(() => notify(t('toast.exported', { format: format.toUpperCase() }))) }}
+          onExport={(format) => {
+            void commands.exportNote(note!.id, format).then((path) => {
+              notify(t('toast.exported', { format: format.toUpperCase() }))
+              // 导出后直接把文件夹打开并选中文件，省得用户自己去找
+              if (typeof path === 'string' && path) void commands.revealPath(path)
+            })
+          }}
           onAddTag={(tag) => {
             if (!note) return
             const clean = tag.replace(/^#/, '').trim()
