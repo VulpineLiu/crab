@@ -1,6 +1,6 @@
 use crate::db::Db;
 use crate::markdown::outline;
-use crate::models::{Heading, Note, NoteFilter, Settings, SyncConfig, SyncStatus, UpdateInfo};
+use crate::models::{Heading, Note, NoteCounts, NoteFilter, Settings, SyncConfig, SyncStatus, UpdateInfo};
 use crate::sync;
 use anyhow::Result;
 use serde_json::Value;
@@ -15,6 +15,11 @@ pub struct AppState {
 #[tauri::command]
 pub fn list_notes(state: State<'_, AppState>, filter: NoteFilter) -> Result<Vec<Note>, String> {
     state.db.list_notes(&filter).map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+pub fn note_counts(state: State<'_, AppState>) -> Result<NoteCounts, String> {
+    state.db.note_counts().map_err(|e| e.to_string())
 }
 
 #[tauri::command]

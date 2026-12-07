@@ -44,6 +44,7 @@ pub fn run() {
         .manage(AppState { db, data_dir: dir })
         .invoke_handler(tauri::generate_handler![
             commands::list_notes,
+            commands::note_counts,
             commands::get_note,
             commands::create_note,
             commands::update_note,

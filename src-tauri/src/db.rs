@@ -1,5 +1,5 @@
 use crate::markdown::{extract_tags, title_of, word_count};
-use crate::models::{Frontmatter, Note, NoteFilter, Settings, Tag};
+use crate::models::{Frontmatter, Note, NoteCounts, NoteFilter, Settings, Tag};
 use anyhow::{anyhow, Result};
 use chrono::Utc;
 use rusqlite::{params, Connection};
@@ -116,6 +116,18 @@ impl Db {
             stmt.query_map([], Self::row_to_note)?
         };
         rows.collect::<rusqlite::Result<Vec<_>>>().map_err(Into::into)
+    }
+
+    /// 侧边栏计数：四个入口各自一条 SQL，口径与对应的列表查询完全一致
+    pub fn note_counts(&self) -> Result<NoteCounts> {
+        let conn = self.conn()?;
+        let one = |sql: &str| -> Result<i64> { Ok(conn.query_row(sql, [], |r| r.get(0))?) };
+        Ok(NoteCounts {
+            notes: one("SELECT COUNT(*) FROM notes WHERE deleted=0 AND trashed=0 AND archived=0")?,
+            pinned: one("SELECT COUNT(*) FROM notes WHERE deleted=0 AND trashed=0 AND archived=0 AND pinned=1")?,
+            archived: one("SELECT COUNT(*) FROM notes WHERE deleted=0 AND trashed=0 AND archived=1")?,
+            trash: one("SELECT COUNT(*) FROM notes WHERE deleted=0 AND trashed=1")?,
+        })
     }
 
     pub fn all_notes(&self) -> Result<Vec<Note>> {
@@ -504,5 +516,31 @@ mod tests {
         db.update_note(&note.id, serde_json::json!({ "content": "# t\n\n#old\n" })).unwrap();
         let saved = db.update_note(&note.id, serde_json::json!({ "tags": ["new"] })).unwrap();
         assert_eq!(saved.tags, vec!["new".to_string()]);
+    }
+
+    /// 侧边栏计数：归档、废纸篓必须按各自的口径数出来，
+    /// 不能拿「笔记列表」的结果反推（那个列表本来就不含这两类）
+    #[test]
+    fn counts_cover_archived_and_trash() {
+        let db = temp_db();
+        let live = db.create_note().unwrap();
+        let pinned = db.create_note().unwrap();
+        let archived = db.create_note().unwrap();
+        let trashed = db.create_note().unwrap();
+        let archived_and_trashed = db.create_note().unwrap();
+
+        db.flag(&pinned.id, "pinned").unwrap();
+        db.flag(&archived.id, "archived").unwrap();
+        db.soft_delete(&trashed.id, true).unwrap();
+        // 归档之后再丢进废纸篓：只该出现在废纸篓里，不能同时算进归档
+        db.flag(&archived_and_trashed.id, "archived").unwrap();
+        db.soft_delete(&archived_and_trashed.id, true).unwrap();
+
+        let c = db.note_counts().unwrap();
+        assert_eq!(c.notes, 2, "未归档未删除的笔记应为 live + pinned：{:?}", c);
+        assert_eq!(c.pinned, 1, "{:?}", c);
+        assert_eq!(c.archived, 1, "归档计数被废纸篓里的笔记污染了：{:?}", c);
+        assert_eq!(c.trash, 2, "{:?}", c);
+        assert!(db.get_note(&live.id).unwrap().is_some());
     }
 }

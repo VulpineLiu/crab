@@ -26,6 +26,37 @@ interface Props {
 
 type ViewMode = 'edit' | 'preview' | 'split'
 
+/** 正在跑的滚动补间，同一个元素重开时先取消上一次 */
+const scrollAnims = new WeakMap<HTMLElement, number>()
+
+/**
+ * 自己补间滚动位置。
+ *
+ * 原生 `behavior: 'smooth'` 在 WebView 窗口失焦时会被节流，表现就是点了大纲
+ * 半天没反应；rAF 由渲染循环驱动，前台窗口稳定，还能精确控制时长与缓动。
+ */
+function animateScrollTop(el: HTMLElement, target: number, ms = 340) {
+  const prev = scrollAnims.get(el)
+  if (prev) cancelAnimationFrame(prev)
+  const from = el.scrollTop
+  const delta = target - from
+  if (Math.abs(delta) < 1) {
+    el.scrollTop = target
+    scrollAnims.delete(el)
+    return
+  }
+  const t0 = performance.now()
+  const step = (now: number) => {
+    const p = Math.min(1, (now - t0) / ms)
+    const eased = 1 - Math.pow(1 - p, 3) // ease-out cubic：起步快、收尾稳
+    el.scrollTop = from + delta * eased
+    if (p < 1) scrollAnims.set(el, requestAnimationFrame(step))
+    else scrollAnims.delete(el)
+  }
+  scrollAnims.set(el, requestAnimationFrame(step))
+}
+
+
 interface PickedImage {
   src: string
   rel: string
@@ -51,14 +82,17 @@ export function Editor({ note, headings, onUpdate, onTogglePin, onToggleArchive,
   const [outlineOpen, setOutlineOpen] = useState(false)
   const [tagDraft, setTagDraft] = useState('')
   const [picked, setPicked] = useState<PickedImage | null>(null)
+  const [confirmPurge, setConfirmPurge] = useState(false)
   const taRef = useRef<HTMLTextAreaElement>(null)
   const pvRef = useRef<HTMLDivElement>(null)
   const lastScrollSync = useRef(0)
+  // 大纲跳转动画期间暂停「分屏比例同步」，否则预览会被比例算法拽回去
+  const jumpUntil = useRef(0)
   // 事件回调里读最新的视图模式：切换模式时旧回调可能还在跑
   const viewRef = useRef<ViewMode>(view)
   viewRef.current = view
 
-  useEffect(() => { setView('split') }, [note?.id])
+  useEffect(() => { setView('split'); setConfirmPurge(false) }, [note?.id])
 
   const html = useMemo(() => renderMarkdown(note?.content || ''), [note?.content])
 
@@ -95,6 +129,8 @@ export function Editor({ note, headings, onUpdate, onTogglePin, onToggleArchive,
   const syncScroll = (from: 'edit' | 'preview') => {
     if (viewRef.current !== 'split') return
     const now = performance.now()
+    // 大纲跳转的补间正在跑：这时的 scroll 事件来自我们自己，别让比例同步覆盖精确位置
+    if (now < jumpUntil.current) return
     if (now - lastScrollSync.current < 70) return
     lastScrollSync.current = now
     const src = from === 'edit' ? taRef.current : pvRef.current
@@ -193,8 +229,7 @@ export function Editor({ note, headings, onUpdate, onTogglePin, onToggleArchive,
     ta.focus()
     ta.setSelectionRange(pos, pos)
     const ratio = ta.scrollHeight / total
-    ta.scrollTop = Math.max(0, line * ratio - ta.clientHeight * 0.3)
-    syncScroll('edit')
+    animateScrollTop(ta, Math.max(0, line * ratio - ta.clientHeight * 0.3))
   }
 
   /** 预览区里的标题节点：按「层级 + 文字」顺序对齐，跳过代码块里的假标题 */
@@ -219,18 +254,20 @@ export function Editor({ note, headings, onUpdate, onTogglePin, onToggleArchive,
 
   const goToHeading = (h: Heading, index: number) => {
     setPicked(null)
-    if (view === 'preview') {
+    // 两边都要动（分屏）：编辑区按行数比例、预览区按标题节点精确对齐，
+    // 动画期间屏蔽比例同步，否则预览会被编辑区的滚动事件拽走
+    jumpUntil.current = performance.now() + 460
+    if (view !== 'edit') {
       const pv = pvRef.current
       const el = previewNodeFor(index)
-      if (!pv || !el) return
-      const top = el.getBoundingClientRect().top - pv.getBoundingClientRect().top + pv.scrollTop - 18
-      // 直接定位：WebView 的平滑滚动在窗口失焦时会被节流，大纲跳转会显得没反应
-      pv.scrollTop = Math.max(0, top)
-      el.classList.add('heading-flash')
-      window.setTimeout(() => el.classList.remove('heading-flash'), 1400)
-      return
+      if (pv && el) {
+        const top = el.getBoundingClientRect().top - pv.getBoundingClientRect().top + pv.scrollTop - 18
+        animateScrollTop(pv, Math.max(0, top), 360)
+        el.classList.add('heading-flash')
+        window.setTimeout(() => el.classList.remove('heading-flash'), 1400)
+      }
     }
-    goToLine(h.line)
+    if (view !== 'preview') goToLine(h.line)
   }
 
   const onPreviewClick = (e: React.MouseEvent<HTMLDivElement>) => {
@@ -298,12 +335,23 @@ export function Editor({ note, headings, onUpdate, onTogglePin, onToggleArchive,
         {note.trashed ? (
           <>
             <Button size="xs" variant="outline" onClick={onRestore}>{t('editor.restore')}</Button>
-            <Button size="xs" variant="destructive" onClick={onPurge}>{t('editor.purge')}</Button>
+            <Button size="xs" variant="destructive" onClick={() => setConfirmPurge(true)}>{t('editor.purge')}</Button>
           </>
         ) : (
           <button className="icon-btn" onClick={onDelete} title={t('editor.trash')}><Icon name="trash" size={15} /></button>
         )}
       </div>
+
+      {/* 彻底删除不可撤销，就地展开一条确认带：不弹窗，也不挤标题行 */}
+      {note.trashed && confirmPurge && (
+        <div className="purge-confirm" role="alertdialog" aria-label={t('editor.purgeConfirm')}>
+          <Icon name="trash" size={14} />
+          <span>{t('editor.purgeConfirm')}</span>
+          <span className="purge-confirm-gap" />
+          <button className="yes" onClick={() => { setConfirmPurge(false); onPurge() }}>{t('editor.purgeYes')}</button>
+          <button onClick={() => setConfirmPurge(false)}>{t('editor.purgeCancel')}</button>
+        </div>
+      )}
 
       <div className="toolbar">
         {tools.map((tool) => (

@@ -1,14 +1,14 @@
 import { useState } from 'react'
 import { Button } from '@/components/ui/button'
 import { Icon } from '@/components/ui/icon'
-import type { NoteFilter, SyncStatus, Tag } from '@/lib/api'
+import type { NoteCounts, NoteFilter, SyncStatus, Tag } from '@/lib/api'
 import { useI18n } from '@/lib/i18n'
 
 interface Props {
   filter: NoteFilter
   onFilter: (f: NoteFilter) => void
   tags: Tag[]
-  counts: { notes: number; pinned: number; archived: number; trash: number }
+  counts: NoteCounts
   sync: SyncStatus
   syncing: boolean
   collapsed: boolean
@@ -21,6 +21,13 @@ interface Props {
   onDeleteTag: (name: string) => void
 }
 
+const NAV: Array<{ key: 'notes' | 'pinned' | 'archived' | 'trash'; icon: string; labelKey: 'nav.all' | 'nav.pinned' | 'nav.archived' | 'nav.trash' }> = [
+  { key: 'notes', icon: 'file-text', labelKey: 'nav.all' },
+  { key: 'pinned', icon: 'bookmark', labelKey: 'nav.pinned' },
+  { key: 'archived', icon: 'archive', labelKey: 'nav.archived' },
+  { key: 'trash', icon: 'trash', labelKey: 'nav.trash' },
+]
+
 export function Sidebar({ filter, onFilter, tags, counts, sync, syncing, collapsed, onToggleCollapse, onNew, onSync, onSettings, onCreateTag, onRenameTag, onDeleteTag }: Props) {
   const { t, locale } = useI18n()
   const [creating, setCreating] = useState(false)
@@ -28,15 +35,9 @@ export function Sidebar({ filter, onFilter, tags, counts, sync, syncing, collaps
   const [editing, setEditing] = useState<string | null>(null)
   const [confirming, setConfirming] = useState<string | null>(null)
 
-  const item = (key: string, label: string, icon: string, f: NoteFilter, count: number) => {
-    const active = filter.kind === f.kind && (f.kind !== 'tag' || (filter.kind === 'tag' && filter.tag === f.tag))
-    return (
-      <button key={key} className={`nav-item ${active ? 'active' : ''}`} onClick={() => onFilter(f)} title={collapsed ? label : undefined}>
-        <Icon name={icon} size={16} />
-        <span className="hide-when-collapsed">{label}</span>
-        <span className="count hide-when-collapsed">{count}</span>
-      </button>
-    )
+  const isActive = (kind: NoteFilter['kind'], tag?: string) => {
+    if (filter.kind !== kind) return false
+    return kind === 'tag' ? (filter as { kind: 'tag'; tag: string }).tag === tag : true
   }
 
   const commitCreate = () => {
@@ -79,7 +80,7 @@ export function Sidebar({ filter, onFilter, tags, counts, sync, syncing, collaps
         </div>
       )
     }
-    const active = filter.kind === 'tag' && filter.tag === tag.name
+    const active = isActive('tag', tag.name)
     return (
       <div
         key={tag.name}
@@ -112,55 +113,40 @@ export function Sidebar({ filter, onFilter, tags, counts, sync, syncing, collaps
     )
   }
 
-  const pinnedTags = tags.filter((t) => t.pinned)
-  const otherTags = tags.filter((t) => !t.pinned)
+  const pinnedTags = tags.filter((x) => x.pinned)
+  const otherTags = tags.filter((x) => !x.pinned)
 
   return (
     <aside className={`sidebar ${collapsed ? 'collapsed' : ''}`}>
-      <div className="brand">
-        <button
-          type="button"
-          className={`brand-mark ${collapsed ? 'as-button' : ''}`}
-          onClick={collapsed ? onToggleCollapse : undefined}
-          title={collapsed ? t('nav.expand') : 'Crab'}
-        >
-          <img src="/icon.png" alt="Crab" />
-        </button>
-        {!collapsed && (
-          <>
-            <div>
-              <div className="brand-name">Crab</div>
-              <div className="brand-sub">{t('app.tagline')}</div>
-            </div>
-            <button className="icon-btn plain" style={{ marginLeft: 'auto' }} onClick={onToggleCollapse} title={t('nav.collapse')}>
-              <Icon name="panel-left-close" size={15} />
-            </button>
-          </>
-        )}
-      </div>
+      {/* 展开态整层：宽度由外层动画，内容保持 232px 固定宽，不跟着重排 */}
+      <div className={`sidebar-layer sidebar-full ${collapsed ? '' : 'is-on'}`} inert={collapsed}>
+        <div className="brand">
+          <div className="brand-mark" title="Crab">
+            <img src="/icon.png" alt="Crab" />
+          </div>
+          <div>
+            <div className="brand-name">Crab</div>
+            <div className="brand-sub">{t('app.tagline')}</div>
+          </div>
+          <button className="icon-btn plain brand-collapse" onClick={onToggleCollapse} title={t('nav.collapse')}>
+            <Icon name="panel-left-close" size={15} />
+          </button>
+        </div>
 
-      {collapsed && (
-        <button className="icon-btn plain rail-toggle" onClick={onToggleCollapse} title={t('nav.expand')}>
-          <Icon name="panel-left-open" size={15} />
-        </button>
-      )}
-
-      {collapsed ? (
-        <button className="icon-btn plain rail-toggle" onClick={onNew} title={t('app.newNote')}><Icon name="plus" size={16} /></button>
-      ) : (
         <Button size="sm" onClick={onNew} className="w-full"><Icon name="plus" size={15} /> {t('app.newNote')}</Button>
-      )}
 
-      <div className="nav-section">
-        {!collapsed && <div className="nav-title"><span>{t('nav.section.notes')}</span></div>}
-        {item('notes', t('nav.all'), 'file-text', { kind: 'notes' }, counts.notes)}
-        {item('pinned', t('nav.pinned'), 'bookmark', { kind: 'pinned' }, counts.pinned)}
-        {item('archived', t('nav.archived'), 'archive', { kind: 'archived' }, counts.archived)}
-        {item('trash', t('nav.trash'), 'trash', { kind: 'trash' }, counts.trash)}
-      </div>
+        <div className="nav-section">
+          <div className="nav-title"><span>{t('nav.section.notes')}</span></div>
+          {NAV.map((n) => (
+            <button key={n.key} className={`nav-item ${isActive(n.key) ? 'active' : ''}`} onClick={() => onFilter({ kind: n.key })}>
+              <Icon name={n.icon} size={16} />
+              <span>{t(n.labelKey)}</span>
+              <span className="count">{counts[n.key]}</span>
+            </button>
+          ))}
+        </div>
 
-      {!collapsed && (
-        <div className="nav-section tag-section" style={{ flex: 1, overflowY: 'auto' }}>
+        <div className="nav-section tag-section">
           <div className="nav-title">
             <span>{t('nav.section.tags')}</span>
             <button
@@ -191,32 +177,59 @@ export function Sidebar({ filter, onFilter, tags, counts, sync, syncing, collaps
           {otherTags.map(tagRow)}
           {tags.length === 0 && !creating && <div className="tag-empty">{t('nav.tag.empty')}</div>}
         </div>
-      )}
-      {collapsed && <div style={{ flex: 1 }} />}
 
-      <div className="sync-card hide-when-collapsed">
-        <div><span className={`dot ${sync.error ? 'error' : ''}`} />{sync.configured ? t('nav.sync.connected') : t('nav.sync.unconfigured')}</div>
-        <div style={{ color: 'var(--ll-ink-muted)' }}>
-          {sync.last_sync
-            ? t('nav.sync.lastAt', { time: new Date(sync.last_sync).toLocaleString(locale, { hour: '2-digit', minute: '2-digit', month: 'numeric', day: 'numeric' }) })
-            : t('nav.sync.linkHint')}
-        </div>
-        {sync.error && <div style={{ color: 'var(--ll-red)' }}>{sync.error}</div>}
-        <div style={{ display: 'flex', gap: 6, marginTop: 8 }}>
-          <Button size="xs" variant="outline" onClick={onSync} disabled={syncing}>
-            <Icon name="rotate-cw" size={12} className={syncing ? 'spin' : undefined} /> {syncing ? t('nav.sync.running') : t('nav.sync.now')}
-          </Button>
-          <Button size="xs" variant="ghost" onClick={onSettings}><Icon name="settings" size={12} /> {t('nav.settings')}</Button>
+        <div className="sync-card">
+          <div><span className={`dot ${sync.error ? 'error' : ''}`} />{sync.configured ? t('nav.sync.connected') : t('nav.sync.unconfigured')}</div>
+          <div style={{ color: 'var(--ll-ink-muted)' }}>
+            {sync.last_sync
+              ? t('nav.sync.lastAt', { time: new Date(sync.last_sync).toLocaleString(locale, { hour: '2-digit', minute: '2-digit', month: 'numeric', day: 'numeric' }) })
+              : t('nav.sync.linkHint')}
+          </div>
+          {sync.error && <div style={{ color: 'var(--ll-red)' }}>{sync.error}</div>}
+          <div style={{ display: 'flex', gap: 6, marginTop: 8 }}>
+            <Button size="xs" variant="outline" onClick={onSync} disabled={syncing}>
+              <Icon name="rotate-cw" size={12} className={syncing ? 'spin' : undefined} /> {syncing ? t('nav.sync.running') : t('nav.sync.now')}
+            </Button>
+            <Button size="xs" variant="ghost" onClick={onSettings}><Icon name="settings" size={12} /> {t('nav.settings')}</Button>
+          </div>
         </div>
       </div>
-      {collapsed && (
-        <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
-          <button className="icon-btn plain" onClick={onSync} disabled={syncing} title={syncing ? t('nav.sync.running') : t('nav.sync.now')}>
+
+      {/* 收拢态整层：独立的窄轨，和展开态交叉淡入淡出 */}
+      <div className={`sidebar-layer sidebar-rail ${collapsed ? 'is-on' : ''}`} inert={!collapsed}>
+        <div className="brand">
+          <div className="brand-mark" title="Crab">
+            <img src="/icon.png" alt="Crab" />
+          </div>
+        </div>
+        <button className="icon-btn plain rail-toggle" onClick={onToggleCollapse} title={t('nav.expand')}>
+          <Icon name="panel-left-open" size={15} />
+        </button>
+        <button className="icon-btn plain rail-toggle" onClick={onNew} title={t('app.newNote')}>
+          <Icon name="plus" size={16} />
+        </button>
+        <div className="rail-nav">
+          {NAV.map((n) => (
+            <button
+              key={n.key}
+              className={`icon-btn plain rail-toggle ${isActive(n.key) ? 'active' : ''}`}
+              onClick={() => onFilter({ kind: n.key })}
+              title={`${t(n.labelKey)} · ${counts[n.key]}`}
+            >
+              <Icon name={n.icon} size={16} />
+            </button>
+          ))}
+        </div>
+        <div style={{ flex: 1 }} />
+        <div className="rail-foot">
+          <button className="icon-btn plain rail-toggle" onClick={onSync} disabled={syncing} title={syncing ? t('nav.sync.running') : t('nav.sync.now')}>
             <Icon name="rotate-cw" size={15} className={syncing ? 'spin' : undefined} />
           </button>
-          <button className="icon-btn plain" onClick={onSettings} title={t('nav.settings')}><Icon name="settings" size={15} /></button>
+          <button className="icon-btn plain rail-toggle" onClick={onSettings} title={t('nav.settings')}>
+            <Icon name="settings" size={15} />
+          </button>
         </div>
-      )}
+      </div>
     </aside>
   )
 }

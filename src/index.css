@@ -79,36 +79,51 @@ button, input, textarea { font-family: inherit; }
 .app-shell { display: flex; height: 100vh; width: 100vw; overflow: hidden; }
 
 .sidebar {
+  position: relative; overflow: hidden;
   width: 232px; flex: 0 0 232px;
-  display: flex; flex-direction: column;
   background: var(--ll-pad);
   border-right: 1.5px solid var(--ll-pencil-mark);
   box-shadow: 2px 0 0 color-mix(in srgb, var(--ll-pencil-mark) 28%, transparent);
-  padding: 18px 12px 12px;
-  transition: width .18s ease, flex-basis .18s ease;
+  /* 只动宽度：内部是两套固定宽度的图层做交叉淡出，文字不会跟着重排 */
+  transition: width .26s cubic-bezier(.4, 0, .2, 1), flex-basis .26s cubic-bezier(.4, 0, .2, 1);
 }
-.sidebar.collapsed { width: 60px; flex-basis: 60px; padding-inline: 8px; }
-.sidebar.collapsed .hide-when-collapsed { display: none; }
+.sidebar.collapsed { width: 60px; flex-basis: 60px; }
 
-.brand { display: flex; align-items: center; gap: 10px; padding: 0 8px 14px; }
-.sidebar.collapsed .brand { justify-content: center; padding-inline: 0; gap: 0; }
+/* 图层：绝对定位铺满，宽度固定，收拢时被外层裁切，视觉上就是「滑进去」 */
+.sidebar-layer {
+  position: absolute; inset: 0;
+  display: flex; flex-direction: column;
+  width: 232px;
+  padding: 18px 12px 12px;
+  pointer-events: none; opacity: 0;
+  transition: opacity .1s ease;
+}
+.sidebar-layer.is-on { pointer-events: auto; opacity: 1; transition: opacity .2s ease .04s; }
+.sidebar-rail { width: 60px; padding: 18px 10px 12px; }
+
+.brand { position: relative; display: flex; align-items: center; gap: 10px; padding: 0 8px 14px; min-width: 0; }
+.brand > div { min-width: 0; }
+.sidebar-rail .brand { justify-content: center; padding-inline: 0; gap: 0; }
 .brand-mark {
   width: 36px; height: 36px; flex: none;
   display: flex; align-items: center; justify-content: center; overflow: hidden;
-  border-radius: 10px; transform: none;
+  border-radius: 10px;
   box-shadow: 2px 2px 0 color-mix(in srgb, var(--ll-ink) 70%, transparent);
   border: 0; padding: 0; background: transparent;
 }
-.brand-mark.as-button { cursor: pointer; }
-.brand-mark.as-button:hover { transform: scale(1.04); }
 .brand-mark img {
   width: 100%; height: 100%; display: block;
   object-fit: contain; object-position: center; border-radius: 10px;
 }
+.brand-collapse { position: absolute; right: 0; top: 50%; transform: translateY(-50%); }
 .brand-name { font-size: 22px; font-weight: 700; letter-spacing: .02em; }
 .brand-sub { font-size: 11px; color: var(--ll-ink-muted); margin-top: -4px; }
 
 .nav-section { margin-top: 14px; }
+.tag-section { flex: 1; min-height: 0; overflow-y: auto; }
+.rail-nav { display: flex; flex-direction: column; margin-top: 2px; }
+.rail-nav .rail-toggle { margin-bottom: 2px; }
+.rail-foot { display: flex; flex-direction: column; gap: 6px; }
 .nav-title {
   font-size: 10px; letter-spacing: .16em; text-transform: uppercase;
   color: var(--ll-ink-muted); padding: 0 10px 6px;
@@ -238,6 +253,8 @@ mark { background: var(--ll-hi); color: var(--ll-ink); border-radius: 2px; }
 .icon-btn.active { background: var(--ll-hi); font-weight: 700; box-shadow: 1px 1px 0 var(--ll-ink); }
 .icon-btn.plain { border-color: transparent; background: transparent; box-shadow: none; }
 .icon-btn.plain:hover { background: color-mix(in srgb, var(--ll-hi) 32%, transparent); }
+/* plain 会把 active 的背景一起抹掉（同为 .样.样 选择器，后写的赢），窄轨里补回来 */
+.icon-btn.plain.active { background: var(--ll-hi); box-shadow: 1px 1px 0 var(--ll-pencil-mark); }
 .rail-toggle { width: 100%; justify-content: center; margin-bottom: 8px; }
 
 .toolbar { display: flex; flex-wrap: wrap; gap: 5px; padding: 7px 18px; border-bottom: 1px dashed var(--ll-pencil-mark); background: var(--ll-paper); }
@@ -282,10 +299,35 @@ mark { background: var(--ll-hi); color: var(--ll-ink); border-radius: 2px; }
 .md-preview img { max-width: 100%; border: 2px solid var(--ll-pencil-mark); border-radius: 4px 12px 5px 11px; cursor: pointer; }
 .md-preview img:hover { box-shadow: 2px 2px 0 color-mix(in srgb, var(--ll-marker) 60%, transparent); }
 .md-preview h1, .md-preview h2, .md-preview h3, .md-preview h4, .md-preview h5, .md-preview h6 { scroll-margin-top: 16px; }
-.md-preview .heading-flash { animation: heading-flash 1.3s ease-out; }
+.md-preview .heading-flash { animation: heading-flash 1.6s ease-out; border-radius: 5px; }
 @keyframes heading-flash {
-  0% { background: color-mix(in srgb, var(--ll-marker) 42%, transparent); }
+  0% { background: color-mix(in srgb, var(--ll-marker) 55%, transparent); box-shadow: 0 0 0 4px color-mix(in srgb, var(--ll-marker) 22%, transparent); }
+  60% { background: color-mix(in srgb, var(--ll-marker) 16%, transparent); box-shadow: 0 0 0 4px transparent; }
   100% { background: transparent; }
+}
+
+/* 彻底删除的二次确认：标题行下方整条展开，不弹窗、不挤压按钮 */
+.purge-confirm {
+  display: flex; align-items: center; gap: 9px;
+  padding: 7px 18px;
+  border-bottom: 1.5px dashed var(--ll-red);
+  background: color-mix(in srgb, var(--ll-red) 9%, var(--ll-paper));
+  color: var(--ll-red); font-size: 12.5px; font-weight: 600;
+  animation: purge-in .18s ease-out;
+}
+.purge-confirm-gap { flex: 1; }
+.purge-confirm span { white-space: nowrap; }
+.purge-confirm button {
+  border-radius: 6px 10px 7px 9px; font-size: 12px; font-weight: 700;
+  padding: 4px 12px; cursor: pointer; color: var(--ll-ink);
+  border: 1.5px solid var(--ll-pencil-mark); background: var(--ll-paper);
+}
+.purge-confirm button:hover { background: var(--ll-hi); }
+.purge-confirm button.yes { background: var(--ll-red); border-color: var(--ll-red); color: #fffaf3; }
+.purge-confirm button.yes:hover { background: color-mix(in srgb, var(--ll-red) 86%, #000); }
+@keyframes purge-in {
+  from { opacity: 0; transform: translateY(-6px); }
+  to { opacity: 1; transform: none; }
 }
 .img-tools {
   position: absolute; z-index: 20; display: flex; gap: 2px; padding: 3px;

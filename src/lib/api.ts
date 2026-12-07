@@ -28,6 +28,14 @@ export interface Heading {
   line: number
 }
 
+/** 侧边栏四个入口的计数（由后端直接统计，前端不再从列表结果反推） */
+export interface NoteCounts {
+  notes: number
+  pinned: number
+  archived: number
+  trash: number
+}
+
 export interface SyncStatus {
   configured: boolean
   repo: string
@@ -175,6 +183,15 @@ function mockInvoke(cmd: string, args: any = {}): Promise<any> {
           .sort((a, b) => Number(b.pinned) - Number(a.pinned) || b.updated_at.localeCompare(a.updated_at))
       }
       case 'get_note': return s.notes.find((n) => n.id === args.id) ?? null
+      case 'note_counts': {
+        const live = s.notes.filter((n) => !n.archived && !n.trashed)
+        return {
+          notes: live.length,
+          pinned: live.filter((n) => n.pinned).length,
+          archived: s.notes.filter((n) => n.archived && !n.trashed).length,
+          trash: s.notes.filter((n) => n.trashed).length,
+        }
+      }
       case 'create_note': {
         const t = now()
         const n: Note = { id: uid(), title: '无标题笔记', content: '', tags: [], pinned: false, archived: false, trashed: false, created_at: t, updated_at: t, device_id: 'PREVIEW', word_count: 0 }
@@ -305,6 +322,7 @@ export async function api<T = any>(cmd: string, args?: Record<string, unknown>):
 
 export const commands = {
   listNotes: (filter: NoteFilter) => api<Note[]>('list_notes', { filter }),
+  noteCounts: () => api<NoteCounts>('note_counts'),
   getNote: (id: string) => api<Note | null>('get_note', { id }),
   createNote: () => api<Note>('create_note'),
   updateNote: (id: string, patch: Partial<Note>) => api<Note>('update_note', { id, patch }),

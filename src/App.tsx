@@ -6,7 +6,7 @@ import { Editor } from '@/components/Editor'
 import { SettingsDialog } from '@/components/SettingsDialog'
 import { I18nProvider, useI18n, type Lang } from '@/lib/i18n'
 import { setAssetRoot } from '@/lib/assets'
-import { commands, type Heading, type Note, type NoteFilter, type Settings, type SyncStatus, type Tag } from '@/lib/api'
+import { commands, type Heading, type Note, type NoteCounts, type NoteFilter, type Settings, type SyncStatus, type Tag } from '@/lib/api'
 import { extractTags, mergeTags, stripTag } from '@/lib/tags'
 
 const defaultSettings: Settings = {
@@ -26,7 +26,7 @@ function Workspace({ onLanguageChange }: { onLanguageChange: (lang: Lang) => voi
   const [filter, setFilter] = useState<NoteFilter>({ kind: 'notes' })
   const [query, setQuery] = useState('')
   const [notes, setNotes] = useState<Note[]>([])
-  const [allNotes, setAllNotes] = useState<Note[]>([])
+  const [counts, setCounts] = useState<NoteCounts>({ notes: 0, pinned: 0, archived: 0, trash: 0 })
   const [selectedId, setSelectedId] = useState<string | null>(null)
   const [note, setNote] = useState<Note | null>(null)
   const [headings, setHeadings] = useState<Heading[]>([])
@@ -55,7 +55,8 @@ function Workspace({ onLanguageChange }: { onLanguageChange: (lang: Lang) => voi
     if (query.trim()) list = await commands.searchNotes(query)
     else list = await commands.listNotes(filter)
     setNotes(list)
-    setAllNotes(await commands.listNotes({ kind: 'notes' }))
+    // 计数单独问后端：列表查询各自带过滤条件，拿它反推会把归档/废纸篓算成 0
+    setCounts(await commands.noteCounts())
     setSelectedId((cur) => (cur && list.some((n) => n.id === cur)) ? cur : list[0]?.id ?? null)
   }, [filter, query])
 
@@ -174,13 +175,6 @@ function Workspace({ onLanguageChange }: { onLanguageChange: (lang: Lang) => voi
     notify(t('toast.settingsSaved'))
   }
 
-  const counts = {
-    notes: allNotes.filter((n) => !n.archived && !n.trashed).length,
-    pinned: allNotes.filter((n) => n.pinned && !n.archived && !n.trashed).length,
-    archived: allNotes.filter((n) => n.archived && !n.trashed).length,
-    trash: allNotes.filter((n) => n.trashed).length,
-  }
-
   const reloadCurrentNote = async () => {
     if (!note || Object.keys(pending.current).length) return
     const fresh = await commands.getNote(note.id)
@@ -286,7 +280,7 @@ function Workspace({ onLanguageChange }: { onLanguageChange: (lang: Lang) => voi
           onToggleArchive={() => { void commands.toggleArchive(note!.id).then(() => refreshNotes()) }}
           onDelete={() => { void commands.deleteNote(note!.id).then(() => { notify(t('toast.trashed')); return refreshNotes() }) }}
           onRestore={() => { void commands.restoreNote(note!.id).then(() => refreshNotes()) }}
-          onPurge={() => { void commands.purgeNote(note!.id).then(() => { setSelectedId(null); return refreshNotes() }) }}
+          onPurge={() => { void commands.purgeNote(note!.id).then(() => { notify(t('toast.purged')); setSelectedId(null); return refreshNotes() }) }}
           onExport={(format) => {
             void commands.exportNote(note!.id, format).then((path) => {
               notify(t('toast.exported', { format: format.toUpperCase() }))

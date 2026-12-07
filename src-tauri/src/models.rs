@@ -15,6 +15,18 @@ pub struct Note {
     pub word_count: i64,
 }
 
+/// 侧边栏四个入口的计数。
+///
+/// 之前前端拿 `list_notes({kind:'notes'})` 的结果去数归档和废纸篓——那个查询本身
+/// 就把这两类过滤掉了，所以两个数字永远是 0。计数必须直接问数据库。
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct NoteCounts {
+    pub notes: i64,
+    pub pinned: i64,
+    pub archived: i64,
+    pub trash: i64,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Tag {
     pub name: String,
