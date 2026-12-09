@@ -12,6 +12,10 @@ interface Props {
   sync: SyncStatus
   syncing: boolean
   version: string
+  /** 启动自查发现的可用更新；有就在版本号后面挂一个标记 */
+  updateAvailable: boolean
+  updateVersion: string
+  onOpenUpdate: () => void
   collapsed: boolean
   onToggleCollapse: () => void
   onNew: () => void
@@ -29,7 +33,7 @@ const NAV: Array<{ key: 'notes' | 'pinned' | 'archived' | 'trash'; icon: string;
   { key: 'trash', icon: 'trash', labelKey: 'nav.trash' },
 ]
 
-export function Sidebar({ filter, onFilter, tags, counts, sync, syncing, version, collapsed, onToggleCollapse, onNew, onSync, onSettings, onCreateTag, onRenameTag, onDeleteTag }: Props) {
+export function Sidebar({ filter, onFilter, tags, counts, sync, syncing, version, updateAvailable, updateVersion, onOpenUpdate, collapsed, onToggleCollapse, onNew, onSync, onSettings, onCreateTag, onRenameTag, onDeleteTag }: Props) {
   const { t, locale } = useI18n()
   const [creating, setCreating] = useState(false)
   const [draft, setDraft] = useState('')
@@ -94,6 +98,7 @@ export function Sidebar({ filter, onFilter, tags, counts, sync, syncing, version
       >
         {tag.pinned ? <Icon name="star" size={14} /> : <span className="tag-dot" style={{ background: tag.color }} />}
         <span className="tag-label">{tag.name}</span>
+        {!!tag.count && <span className="count">{tag.count}</span>}
         <span className="tag-tools">
           <button
             title={t('nav.tag.rename')}
@@ -193,7 +198,16 @@ export function Sidebar({ filter, onFilter, tags, counts, sync, syncing, version
             </Button>
             <Button size="xs" variant="ghost" onClick={onSettings}><Icon name="settings" size={12} /> {t('nav.settings')}</Button>
           </div>
-          {version && <div className="sync-version">{t('nav.version', { version })}</div>}
+          {version && (
+            <div className="sync-version">
+              <span>{t('nav.version', { version })}</span>
+              {updateAvailable && (
+                <button className="version-badge" onClick={onOpenUpdate} title={t('update.available', { version: updateVersion })}>
+                  {t('nav.version.hasUpdate')}
+                </button>
+              )}
+            </div>
+          )}
         </div>
       </div>
 

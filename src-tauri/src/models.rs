@@ -33,6 +33,10 @@ pub struct Tag {
     pub icon: String,
     pub pinned: bool,
     pub color: String,
+    /// 该标签下可见笔记的数量。侧栏标签行要和上面的笔记分类一样带计数，
+    /// 计数必须在后端算：前端拿到的列表各自带过滤条件，反推不准。
+    #[serde(default)]
+    pub count: i64,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

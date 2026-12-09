@@ -32,6 +32,7 @@ const zh = {
   'nav.sync.running': '同步中',
   'nav.settings': '设置',
   'nav.version': 'Crab v{version}',
+  'nav.version.hasUpdate': '有更新',
   'nav.collapse': '收起侧栏',
   'nav.expand': '展开侧栏',
 
@@ -178,6 +179,7 @@ const en: Record<TKey, string> = {
   'nav.sync.running': 'Syncing',
   'nav.settings': 'Settings',
   'nav.version': 'Crab v{version}',
+  'nav.version.hasUpdate': 'Update',
   'nav.collapse': 'Collapse sidebar',
   'nav.expand': 'Expand sidebar',
 

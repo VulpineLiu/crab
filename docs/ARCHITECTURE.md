@@ -54,7 +54,8 @@ crab/
 ### SQLite 表
 
 - `notes(id, title, content, tags, pinned, archived, trashed, created_at, updated_at, device_id, deleted, sync_rev)`
-- `tags(name, icon, pinned, color, created_at, updated_at)`
+- `tags(name, icon, pinned, color)`（`list_tags` 另返回按 `notes.tags` 现算的 `count`，
+  不是表里的列：口径与标签筛选同一条 SQL，避免计数和点进去看到的条数不一致）
 - `attachments(id, note_id, filename, path, mime, created_at)`
 - `sync_state(key, value)` — 同步配置与状态
 - `conflicts(id, note_id, local_content, remote_content, created_at)`

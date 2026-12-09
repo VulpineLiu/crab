@@ -242,9 +242,16 @@ impl Db {
 
     pub fn list_tags(&self) -> Result<Vec<Tag>> {
         let conn = self.conn()?;
-        let mut stmt = conn.prepare("SELECT name,icon,pinned,color FROM tags ORDER BY pinned DESC, name")?;
+        let mut stmt = conn.prepare(
+            "SELECT t.name,t.icon,t.pinned,t.color,
+                    (SELECT COUNT(*) FROM notes n
+                      WHERE n.deleted=0 AND n.trashed=0 AND n.archived=0
+                        AND EXISTS (SELECT 1 FROM json_each(n.tags) WHERE value=t.name)) AS counted
+             FROM tags t ORDER BY t.pinned DESC, t.name",
+        )?;
         let rows = stmt.query_map([], |r| Ok(Tag {
-            name: r.get("name")?, icon: r.get("icon")?, pinned: r.get::<_, i64>("pinned")? != 0, color: r.get("color")?,
+            name: r.get("name")?, icon: r.get("icon")?, pinned: r.get::<_, i64>("pinned")? != 0,
+            color: r.get("color")?, count: r.get("counted")?,
         }))?;
         rows.collect::<rusqlite::Result<Vec<_>>>().map_err(Into::into)
     }
@@ -543,4 +550,31 @@ mod tests {
         assert_eq!(c.trash, 2, "{:?}", c);
         assert!(db.get_note(&live.id).unwrap().is_some());
     }
+    /// 侧栏标签行的计数必须和点进标签后看到的列表同口径：
+    /// 归档与废纸篓里的笔记不计入，否则「计数 3、点开只有 1 篇」。
+    #[test]
+    fn tag_counts_only_cover_visible_notes() {
+        let db = temp_db();
+        let keep = db.create_note().unwrap();
+        let archived = db.create_note().unwrap();
+        let trashed = db.create_note().unwrap();
+        for id in [&keep.id, &archived.id, &trashed.id] {
+            db.update_note(id, serde_json::json!({ "tags": ["计数"] })).unwrap();
+        }
+        db.update_note(&archived.id, serde_json::json!({ "archived": true })).unwrap();
+        db.update_note(&trashed.id, serde_json::json!({ "trashed": true })).unwrap();
+
+        let tag = db.list_tags().unwrap().into_iter().find(|t| t.name == "计数").expect("标签要存在");
+        assert_eq!(tag.count, 1, "计数应当只算可见笔记：{}", tag.count);
+
+        // 列可见笔记时，看到的条数要和计数一致
+        let visible = db.list_notes(&NoteFilter { kind: "tag".into(), tag: Some("计数".into()) }).unwrap();
+        assert_eq!(visible.len() as i64, tag.count, "计数与列表条数不一致");
+
+        // 空标签不计数（前端据此不显示）
+        db.create_tag("空标签").unwrap();
+        let empty = db.list_tags().unwrap().into_iter().find(|t| t.name == "空标签").unwrap();
+        assert_eq!(empty.count, 0, "没有笔记的标签不该有计数");
+    }
 }
+

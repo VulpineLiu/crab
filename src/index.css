@@ -134,12 +134,20 @@ button, input, textarea { font-family: inherit; }
   cursor: pointer; padding: 1px; border-radius: 4px; display: inline-flex; align-items: center;
 }
 .tag-add:hover { color: var(--ll-ink); background: color-mix(in srgb, var(--ll-hi) 55%, transparent); }
-.tag-item { cursor: pointer; }
+.tag-item { cursor: pointer; position: relative; }
 .tag-item .tag-label {
   flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
 }
-.tag-tools { display: flex; gap: 1px; opacity: 0; transition: opacity .12s ease; }
+/* 悬停工具做成覆盖层。放在流内会占掉行尾宽度，计数就被挤到中间，
+   和上面笔记分类的计数对不齐；改成绝对定位后两者右边缘一致。 */
+.tag-tools {
+  position: absolute; right: 10px; top: 50%; transform: translateY(-50%);
+  display: flex; gap: 1px; opacity: 0; transition: opacity .12s ease;
+}
 .tag-item:hover .tag-tools, .tag-item:focus-within .tag-tools { opacity: 1; }
+/* 悬停时计数让位给工具，标签文字同步缩进，避免长名字压在按钮下面 */
+.tag-item:hover .count, .tag-item:focus-within .count { display: none; }
+.tag-item:hover .tag-label, .tag-item:focus-within .tag-label { padding-right: 40px; }
 .tag-tools button {
   border: 0; background: transparent; color: var(--ll-ink-muted); cursor: pointer;
   padding: 2px; border-radius: 4px; display: inline-flex; align-items: center;
@@ -183,10 +191,19 @@ button, input, textarea { font-family: inherit; }
 .sync-card .dot { display: inline-block; width: 7px; height: 7px; border-radius: 50%; margin-right: 6px; background: var(--ll-green); }
 .sync-card .dot.error { background: var(--ll-red); }
 .sync-version {
-  margin-top: 7px; padding-top: 6px; text-align: right;
+  display: flex; align-items: center; justify-content: flex-end; gap: 6px;
+  margin-top: 7px; padding-top: 6px;
   border-top: 1px dashed color-mix(in srgb, var(--ll-pencil-mark) 55%, transparent);
   font-size: 10.5px; color: var(--ll-ink-muted);
 }
+/* 版本号后面的「有更新」：小胶囊，用标记色，和列表里的更新横幅呼应但不抢视线 */
+.version-badge {
+  border: 1.2px solid color-mix(in srgb, var(--ll-marker) 65%, transparent);
+  border-radius: 999px; padding: 0 6px; line-height: 1.5;
+  background: color-mix(in srgb, var(--ll-marker) 14%, transparent);
+  color: var(--ll-marker); font-size: 10px; font-weight: 700; cursor: pointer;
+}
+.version-badge:hover { background: color-mix(in srgb, var(--ll-marker) 28%, transparent); }
 
 /* ---- 笔记列表 ---- */
 .note-list {
@@ -420,7 +437,8 @@ mark { background: var(--ll-hi); color: var(--ll-ink); border-radius: 2px; }
 .settings-option-row { display: flex; align-items: center; gap: 10px; }
 .settings-option-row .field-label { margin: 0; width: 60px; flex: none; }
 .settings-block { border-top: 1px dashed var(--ll-pencil-mark); padding-top: 12px; }
-.settings-field { margin-top: 8px; }
+/* 仓库地址与分支同一行，4:1 分栏：分支名短，给它太多宽度只会让地址栏更挤 */
+.settings-repo-row { display: grid; grid-template-columns: 4fr 1fr; gap: 8px; align-items: end; }
 .settings-row-2 { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin-top: 8px; }
 .settings-inline { display: flex; align-items: center; gap: 8px; margin-top: 10px; }
 .field-hint { font-size: 11px; line-height: 1.5; color: var(--ll-ink-muted); margin: 5px 0 0; }
@@ -436,7 +454,6 @@ mark { background: var(--ll-hi); color: var(--ll-ink); border-radius: 2px; }
 .field-input:focus { border-color: var(--ll-ink-you); box-shadow: 2px 2px 0 color-mix(in srgb, var(--ll-hi) 60%, transparent); }
 .segmented { display: flex; gap: 6px; }
 .field-input.field-num { width: 4.75rem; flex: none; }
-.field-input.field-branch { width: 12rem; }
 
 /* 更新说明：release notes 是纯文本，按行渲染成标题/列表/段落 */
 .update-notes {

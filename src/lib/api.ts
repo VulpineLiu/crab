@@ -21,6 +21,8 @@ export interface Tag {
   icon: string
   pinned: boolean
   color: string
+  /** 该标签下的可见笔记数，由后端统计；0 或缺失时侧栏不显示 */
+  count?: number
 }
 
 export interface Heading {
@@ -230,7 +232,11 @@ function mockInvoke(cmd: string, args: any = {}): Promise<any> {
         const n = s.notes.find((x) => x.id === args.id); if (n) n.archived = !n.archived
         save(); return n ?? null
       }
-      case 'list_tags': return s.tags
+      case 'list_tags': {
+        // 计数交给「笔记里到底有没有」现算，口径与后端一致（归档与废纸篓不计）
+        const visible = s.notes.filter((n) => !n.trashed && !n.archived)
+        return s.tags.map((t) => ({ ...t, count: visible.filter((n) => n.tags.includes(t.name)).length }))
+      }
       case 'create_tag': {
         const name = String(args.name || '').trim().replace(/^#/, '')
         if (!name) return null
@@ -312,10 +318,14 @@ function mockInvoke(cmd: string, args: any = {}): Promise<any> {
         if (!new URLSearchParams(window.location.search).get('update')) {
           return { current: APP_VERSION, latest: APP_VERSION, notes: '', asset: '', size: 0, has_update: false }
         }
+        // 「下一个版本」按当前版本推出来，写死的话版本一涨预览里就会出现
+        // 「发现新版本 v0.1.9」比当前还旧的怪事
+        const [maj, min, patch] = APP_VERSION.split('.').map((n) => Number(n) || 0)
+        const next = `${maj}.${min}.${patch + 1}`
         return {
           current: APP_VERSION,
-          latest: '0.1.9',
-          asset: 'Crab_0.1.9_x64-setup.exe',
+          latest: next,
+          asset: `Crab_${next}_x64-setup.exe`,
           size: 4_270_000,
           has_update: true,
           notes: '## 本次更新\n- 窗口颜色与主题一致\n- 启动时自动检查更新，有更新会在首页提示\n- 更新说明支持换行、列表等排版\n\n### 修复\n- 归档分类不再显示置顶按钮\n- 废纸篓只保留恢复与彻底删除',

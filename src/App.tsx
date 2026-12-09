@@ -291,6 +291,9 @@ function Workspace({ onLanguageChange }: { onLanguageChange: (lang: Lang) => voi
           sync={sync}
           syncing={syncing}
           version={version}
+          updateAvailable={!!update?.has_update}
+          updateVersion={update?.latest ?? ''}
+          onOpenUpdate={() => { setUpdateDismissed(false); setSettingsOpen(true) }}
           collapsed={collapsed}
           onToggleCollapse={() => setCollapsed((c) => !c)}
           onNew={() => void newNote()}

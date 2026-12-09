@@ -120,16 +120,21 @@ export function SettingsDialog({ open, onOpenChange, settings, version, onSave, 
             </div>
 
             <div className="settings-block">
-              <label className="field-label">{t('settings.repo')}</label>
-              <Input
-                className="field-input"
-                value={draft.repo_url}
-                onChange={(e) => setDraft({ ...draft, repo_url: e.target.value })}
-                placeholder={t('settings.repoPlaceholder')}
-              />
-              <div className="settings-field">
-                <label className="field-label">{t('settings.branch')}</label>
-                <Input className="field-input field-branch" value={draft.branch} onChange={(e) => setDraft({ ...draft, branch: e.target.value })} placeholder="main" />
+              {/* 仓库地址与分支同一行（4:1）：两者是一对，分开摆反而看不出关系 */}
+              <div className="settings-repo-row">
+                <div>
+                  <label className="field-label">{t('settings.repo')}</label>
+                  <Input
+                    className="field-input"
+                    value={draft.repo_url}
+                    onChange={(e) => setDraft({ ...draft, repo_url: e.target.value })}
+                    placeholder={t('settings.repoPlaceholder')}
+                  />
+                </div>
+                <div>
+                  <label className="field-label">{t('settings.branch')}</label>
+                  <Input className="field-input" value={draft.branch} onChange={(e) => setDraft({ ...draft, branch: e.target.value })} placeholder="main" />
+                </div>
               </div>
               <div className="settings-row-2">
                 <div>
