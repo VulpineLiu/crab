@@ -11,6 +11,7 @@ interface Props {
   counts: NoteCounts
   sync: SyncStatus
   syncing: boolean
+  version: string
   collapsed: boolean
   onToggleCollapse: () => void
   onNew: () => void
@@ -28,7 +29,7 @@ const NAV: Array<{ key: 'notes' | 'pinned' | 'archived' | 'trash'; icon: string;
   { key: 'trash', icon: 'trash', labelKey: 'nav.trash' },
 ]
 
-export function Sidebar({ filter, onFilter, tags, counts, sync, syncing, collapsed, onToggleCollapse, onNew, onSync, onSettings, onCreateTag, onRenameTag, onDeleteTag }: Props) {
+export function Sidebar({ filter, onFilter, tags, counts, sync, syncing, version, collapsed, onToggleCollapse, onNew, onSync, onSettings, onCreateTag, onRenameTag, onDeleteTag }: Props) {
   const { t, locale } = useI18n()
   const [creating, setCreating] = useState(false)
   const [draft, setDraft] = useState('')
@@ -121,7 +122,7 @@ export function Sidebar({ filter, onFilter, tags, counts, sync, syncing, collaps
       {/* 展开态整层：宽度由外层动画，内容保持 232px 固定宽，不跟着重排 */}
       <div className={`sidebar-layer sidebar-full ${collapsed ? '' : 'is-on'}`} inert={collapsed}>
         <div className="brand">
-          <div className="brand-mark" title="Crab">
+          <div className="brand-mark" title={version ? t('nav.version', { version }) : 'Crab'}>
             <img src="/icon.png" alt="Crab" />
           </div>
           <div>
@@ -192,13 +193,14 @@ export function Sidebar({ filter, onFilter, tags, counts, sync, syncing, collaps
             </Button>
             <Button size="xs" variant="ghost" onClick={onSettings}><Icon name="settings" size={12} /> {t('nav.settings')}</Button>
           </div>
+          {version && <div className="sync-version">{t('nav.version', { version })}</div>}
         </div>
       </div>
 
       {/* 收拢态整层：独立的窄轨，和展开态交叉淡入淡出 */}
       <div className={`sidebar-layer sidebar-rail ${collapsed ? 'is-on' : ''}`} inert={!collapsed}>
         <div className="brand">
-          <div className="brand-mark" title="Crab">
+          <div className="brand-mark" title={version ? t('nav.version', { version }) : 'Crab'}>
             <img src="/icon.png" alt="Crab" />
           </div>
         </div>

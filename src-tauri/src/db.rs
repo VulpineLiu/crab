@@ -155,7 +155,7 @@ impl Db {
         Ok(note)
     }
 
-    fn insert_note(&self, n: &Note) -> Result<()> {
+    pub fn insert_note(&self, n: &Note) -> Result<()> {
         let conn = self.conn()?;
         conn.execute(
             "INSERT INTO notes (id,title,content,tags,pinned,archived,trashed,created_at,updated_at,device_id,word_count,deleted)

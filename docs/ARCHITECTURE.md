@@ -79,20 +79,31 @@ crab_device: MAC-01
 
 同步算法（每次 `sync_now`）：
 
-1. 确保工作区存在：远程 URL → clone；本地路径 → 打开/初始化。
-2. `fetch(origin)` + `pull --ff-only`（失败则保留本地状态并报告冲突，不覆盖）。
-3. 遍历工作区 `*.md`，解析 frontmatter，得到远程笔记集合。
-4. 对每条笔记比较 `updated_at`：
+1. 分支名对齐远端：`ls-remote` 列出远端分支，忽略大小写找到真实名字（远端是 `crab`
+   而设置里写成 `Crab` 时按远端为准并写回设置）。Git 的 ref 区分大小写，而
+   macOS / Windows 的文件系统不区分，`refs/remotes/origin/crab` 与 `.../Crab` 会撞进
+   同一个文件，因此拉取一律显式指定分支并读 `FETCH_HEAD`，不依赖 remote-tracking ref。
+2. 确保工作区存在：远程 URL → clone；本地路径 → 打开/初始化。
+   随后抢一把同步目录锁（`<data_dir>/sync.lock`，放在仓库外，否则会被提交进仓库）。
+3. `fetch origin refs/heads/<branch>`，远端领先时 `reset --mixed` + `checkout -- .`
+   （不用 `--hard`，为了保住工作区里未跟踪的冲突副本）。
+4. 遍历工作区 `*.md`，解析 frontmatter，得到远程笔记集合。
+5. 对每条笔记比较 `updated_at`：
    - 仅一侧存在 → 以存在侧为准。
    - 两侧相同版本 → 跳过。
    - 远程更新且本地未改（本地 `updated_at <= last_sync`）→ 覆盖本地。
    - 本地更新 → 写文件。
-   - 双方都更新 → 生成 `xxx.conflict.md` 保留远程版本，本地保留本地版本，标记为冲突。
-5. 本地软删除/彻底删除 → 写入 tombstone（`crab_deleted: true`）。
-6. `add -A` → `commit("crab sync <iso>")` → `push`。
-7. 更新 `last_sync`、`pending_changes`、`sync_error`。
+   - 双方都更新（且来自不同设备、内容确实不同）→ 远端版本胜出，同时把本机那一版
+     存成一条 `<原标题>（本地副本）` 笔记，并在 `conflicts` 表留一份记录。
+     界面里没有冲突视图，只写表的话用户看不见，所以必须落成一条能打开的笔记。
+6. 本地软删除/彻底删除 → 写入 tombstone（`crab_deleted: true`）。
+7. `add -A` → `commit("crab sync <iso>")` → `push`。
+   push 被拒（对端刚推过一次）时：`fetch` + `merge --no-edit -X ours FETCH_HEAD` 再接着推，
+   最多三轮。多端各自提交是常态，不把它当成错误抛给用户。
+8. 更新 `last_sync`、`pending_changes`、`sync_error`。
 
-冲突不丢数据：用户可在「冲突」视图查看两份内容，手动选择保留哪份。
+冲突不丢数据：远端版本胜出，被覆盖的本机那一版以「（本地副本）」笔记的形式留在列表里，
+两份内容都能打开、都能继续编辑，删掉多余的那份即可。
 
 ## IPC 命令一览
 

@@ -39,6 +39,7 @@ function Workspace({ onLanguageChange }: { onLanguageChange: (lang: Lang) => voi
     try { return localStorage.getItem('crab.listDense') === '1' } catch { return false }
   })
   const [settingsOpen, setSettingsOpen] = useState(false)
+  const [version, setVersion] = useState('')
   // 启动自查的结果：有更新就在首页面板挂一条提示，关掉后本次运行不再打扰
   const [update, setUpdate] = useState<UpdateInfo | null>(null)
   const [checkingUpdate, setCheckingUpdate] = useState(false)
@@ -84,6 +85,10 @@ function Workspace({ onLanguageChange }: { onLanguageChange: (lang: Lang) => voi
   }, [filter, query])
 
   useEffect(() => {
+    void commands.appVersion().then(setVersion).catch(() => setVersion(''))
+  }, [])
+
+  useEffect(() => {
     void (async () => {
       const [tagList, loaded, status] = await Promise.all([commands.listTags(), commands.getSettings(), commands.syncStatus()])
       setTags(tagList)
@@ -124,6 +129,16 @@ function Workspace({ onLanguageChange }: { onLanguageChange: (lang: Lang) => voi
     void commands.setWindowChrome(settings.theme)
   }, [settings.theme, settings.density, settings.language])
 
+  // 同步之后刷新正在看的笔记。只依赖选中项的 id：编辑正文会让 note 变，
+  // 若把它列进依赖，doSync 每次按键都换身份，自动同步的定时器会被一直重置。
+  const noteId = note?.id ?? null
+  const reloadCurrentNote = useCallback(async () => {
+    if (!noteId || Object.keys(pending.current).length) return
+    const fresh = await commands.getNote(noteId)
+    setNote((cur) => (cur && cur.id === noteId ? fresh : cur))
+    if (fresh) setHeadings(await commands.getOutline(noteId))
+  }, [noteId])
+
   const doSync = useCallback(async (showToast = true) => {
     if (syncingRef.current) return
     syncingRef.current = true
@@ -131,6 +146,11 @@ function Workspace({ onLanguageChange }: { onLanguageChange: (lang: Lang) => voi
     try {
       const result = await commands.syncNow()
       setSync(result)
+      // 同步会把远端的笔记写进本地权威库，还可能顺手纠正分支名的大小写，
+      // 列表、标签、设置都要重新问一遍，否则界面上看到的还是同步前的旧数据
+      await Promise.all([refreshNotes(), reloadCurrentNote()])
+      setTags(await commands.listTags())
+      setSettings(await commands.getSettings())
       if (showToast) notify(result.error ? t('toast.syncFailed', { error: result.error }) : t('toast.synced'))
     } catch (e) {
       if (showToast) notify(t('toast.syncFailed', { error: String(e) }))
@@ -138,7 +158,7 @@ function Workspace({ onLanguageChange }: { onLanguageChange: (lang: Lang) => voi
       syncingRef.current = false
       setSyncing(false)
     }
-  }, [notify, t])
+  }, [notify, t, refreshNotes, reloadCurrentNote])
 
   useEffect(() => {
     if (!settings.auto_sync) return
@@ -198,13 +218,6 @@ function Workspace({ onLanguageChange }: { onLanguageChange: (lang: Lang) => voi
       setSync(status)
     }
     notify(t('toast.settingsSaved'))
-  }
-
-  const reloadCurrentNote = async () => {
-    if (!note || Object.keys(pending.current).length) return
-    const fresh = await commands.getNote(note.id)
-    setNote(fresh)
-    if (fresh) setHeadings(await commands.getOutline(fresh.id))
   }
 
   const createTag = async (name: string) => {
@@ -277,6 +290,7 @@ function Workspace({ onLanguageChange }: { onLanguageChange: (lang: Lang) => voi
           counts={counts}
           sync={sync}
           syncing={syncing}
+          version={version}
           collapsed={collapsed}
           onToggleCollapse={() => setCollapsed((c) => !c)}
           onNew={() => void newNote()}
@@ -342,6 +356,7 @@ function Workspace({ onLanguageChange }: { onLanguageChange: (lang: Lang) => voi
         open={settingsOpen}
         onOpenChange={setSettingsOpen}
         settings={settings}
+        version={version}
         onSave={saveSettings}
         sync={sync}
         syncing={syncing}

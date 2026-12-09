@@ -33,6 +33,27 @@ npm run tauri build    # 生成安装包
 
 - Windows：`.../bundle/nsis/Crab_<版本>_x64-setup.exe`（推荐分发）与 `.../bundle/msi/*.msi`
 - macOS：`src-tauri/target/release/bundle/dmg/`、`.../macos/`
+- 执行过 `scripts/release.mjs` 之后，本次发布的安装包还会按平台归档到
+  `dist-release/macos/`、`dist-release/windows/`（构建目录埋得深，这里方便直接取用）
+
+### 在 Mac 上交叉构建 Windows 安装包
+
+不需要虚拟机，装齐 LLVM 工具链与 NSIS 即可：
+
+```bash
+brew install lld llvm makensis
+cargo install cargo-xwin          # 拉取 Windows SDK / CRT（首次会下载）
+
+export RUSTUP_TOOLCHAIN=stable    # 用 rustup 的工具链，Homebrew 的 rust 没有 Windows target
+export PATH="$HOME/.cargo/bin:$HOME/.rustup/toolchains/stable-aarch64-apple-darwin/bin:/opt/homebrew/opt/llvm/bin:$PATH"
+cd src-tauri && eval "$(cargo xwin env --target x86_64-pc-windows-msvc)" && cd ..
+npx tauri build --target x86_64-pc-windows-msvc --bundles nsis
+```
+
+产物在 `src-tauri/target/x86_64-pc-windows-msvc/release/bundle/nsis/`。
+链接器换成 `lld-link`、CRT/SDK 由 `cargo-xwin` 提供，链接告警（找不到微软的 `.pdb`）可以忽略。
+交叉编译时安装包本身不会签名（需要在 Windows 上用 `sign_command`），
+`--target universal-apple-darwin` 的 mac 包另建。
 
 ### macOS 构建
 
@@ -42,6 +63,16 @@ Windows 无法交叉编译出可用的 `.app` / `.dmg`。在 Mac 上执行：
 chmod +x scripts/build-macos.sh
 ./scripts/build-macos.sh
 ```
+
+需要自签名（不上 Apple 开发者账号）时，先把签名身份放进钥匙串，再用环境变量传给构建：
+
+```bash
+security find-identity -v -p codesigning          # 查看本机可用的签名身份
+APPLE_SIGNING_IDENTITY="Shift Local Signing" ./scripts/build-macos.sh
+```
+
+`.app` 与 `.dmg` 都会用这个身份签名（含 hardened runtime）。自签名没有 Apple 公证，
+Gatekeeper 仍然会拦一次：首次打开用右键 →「打开」，或 `xattr -dr com.apple.quarantine /Applications/Crab.app`。
 
 或推送 `v*` 标签 / 手动触发 `.github/workflows/build.yml`，由 GitHub Actions 在 macOS 上产出 Intel + Apple Silicon 通用包。
 
@@ -72,7 +103,10 @@ npx tauri icon .tmp/crab-icon.png
 `![](assets/xxxx.png)`。同步时 `assets/` 目录随笔记一起提交，其它设备拉取后即可看到图片。
 预览里点击图片会浮出「复制图片 / 复制图片链接」，复制的图片可以直接粘贴到其它应用。
 
-工作原理：笔记被导出为带 frontmatter 的 Markdown 文件（`crab_id`、`crab_updated`、`crab_device` 等），提交到你的仓库。同步时先拉取远端、按时间戳合并，再把本地权威库重新生成文件并提交。双方同时修改时保留冲突副本，不丢数据。
+工作原理：笔记被导出为带 frontmatter 的 Markdown 文件（`crab_id`、`crab_updated`、`crab_device` 等），提交到你的仓库。同步时先拉取远端、按时间戳合并，再把本地权威库重新生成文件并提交。双方同时修改时以远端为准，被覆盖的本机那一版会另存成一条 `原标题（本地副本）` 笔记，不丢数据。
+
+多台设备（例如一台 Mac + 一台 Windows 指向同一个仓库）同时同步是被支持的：对端刚推过一次时会自动合并再推，
+分支名大小写不一致时以远端为准，多个客户端也不会同时写同一个同步目录。
 
 > 同步目录由程序管理，请不要手动编辑。
 
@@ -108,16 +142,28 @@ node scripts/release.mjs --skip-build             # 只上传已构建产物
 }
 ```
 
+一次构建只产出当前平台的安装包，所以在一台机器上只能刷新一个平台：脚本只替换自己构建到的平台，
+另一个平台在 `release` 分支上已有的安装包与清单条目会原样保留（在 Mac 上发布不会弄坏 Windows 的升级）。
+通用二进制（`--target universal-apple-darwin`）的产物在 `target/universal-apple-darwin/release/bundle/`，脚本一并扫描。
+
 Windows 只发 NSIS 的 `setup.exe`（`bundle.targets` 里已去掉 msi），安装包与清单都只有一份。
 
-升级过程是全静默的：下载 `setup.exe` 后，应用先退出，由升级助手（一个隐藏的 PowerShell 进程）
-静默执行 `setup.exe /S`，装完再拉起新版本，全程不出现任何安装向导。助手脚本用
-`-EncodedCommand` 传递，路径里有中文也不会乱码；每一步都记在数据目录的 `update.log` 里，出问题可查。
+升级全程在应用内完成，不需要用户碰安装包：
+
+- **Windows**：应用先退出，由升级助手静默执行 `setup.exe /S`，装完拉起新版本，不出现任何安装向导。
+- **macOS**：应用先退出，升级助手 `hdiutil attach` 挂载 dmg，用 `ditto` 把新 `.app`
+  原地覆盖到当前安装位置（`ditto` 会保留符号链接、扩展属性与代码签名），卸载镜像后拉起新版本。
+  替换前先把旧版本挪到一边，失败就回滚，不会出现「新旧都不在」的真空；
+  实在替换不了（例如装在不可写的目录）才退回挂载 dmg 让用户自己拖。
+
+助手是 Crab 自己复制出来的一份程序（放在数据目录），不经过任何脚本解释器——
+生成 `.bat`/`.ps1` 再交给系统解释器执行，会被杀软当成高危行为拦下。
+每一步都记在数据目录的 `update.log` 里，出问题可查。
 
 > 早期版本用 `cmd` 批处理里的 `start` 启动安装程序，某些环境下会弹出
-> 「Windows 找不到 '\' 文件」的系统对话框，0.1.5 起已彻底去掉这条路径。
+> 「Windows 找不到 '\\' 文件」的系统对话框，0.1.5 起已彻底去掉这条路径。
 
-客户端在「设置 → 版本与更新」里点「检查更新」时，固定从官方仓库
+当前版本号常驻左下角的同步面板（收拢态挂在 logo 提示里）。「设置 → 版本与更新」里点「检查更新」时，固定从官方仓库
 `https://git.unissense.tech/mula/nex_crab.git` 的 `release` 分支拉取 `latest.json` 比较版本号
 ——**与用户自己的笔记同步仓库无关**，改了同步地址也不影响升级；发现新版本即可直接下载并启动安装程序
 （安装前请保存工作）。升级不走第三方服务器，只要该仓库能访问就能升级。

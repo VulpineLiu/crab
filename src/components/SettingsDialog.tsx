@@ -3,7 +3,7 @@ import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Switch } from '@/components/ui/switch'
 import {
-  Dialog, DialogBody, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle,
+  Dialog, DialogBody, DialogContent, DialogFooter, DialogHeader, DialogTitle,
 } from '@/components/ui/dialog'
 import { commands, type Settings, type SyncStatus, type UpdateInfo } from '@/lib/api'
 import { ReleaseNotes } from '@/components/ReleaseNotes'
@@ -13,6 +13,7 @@ interface Props {
   open: boolean
   onOpenChange: (v: boolean) => void
   settings: Settings
+  version: string
   onSave: (patch: Partial<Settings>) => Promise<void>
   sync: SyncStatus
   syncing: boolean
@@ -24,11 +25,10 @@ interface Props {
   onCheckUpdate: () => Promise<string>
 }
 
-export function SettingsDialog({ open, onOpenChange, settings, onSave, sync, syncing, onSyncNow, update, checking, onCheckUpdate }: Props) {
+export function SettingsDialog({ open, onOpenChange, settings, version, onSave, sync, syncing, onSyncNow, update, checking, onCheckUpdate }: Props) {
   const { t, locale } = useI18n()
   const [draft, setDraft] = useState(settings)
   const [saving, setSaving] = useState(false)
-  const [version, setVersion] = useState('')
   const [updateError, setUpdateError] = useState('')
   const [installing, setInstalling] = useState(false)
 
@@ -43,10 +43,6 @@ export function SettingsDialog({ open, onOpenChange, settings, onSave, sync, syn
     setDraft(latest.current)
     setUpdateError('')
   }, [open])
-
-  useEffect(() => {
-    void commands.appVersion().then(setVersion).catch(() => setVersion(''))
-  }, [])
 
   // 更新说明排在设置最底下，从首页提示点进来时直接滚过去，省得用户自己找
   useEffect(() => {
@@ -93,7 +89,6 @@ export function SettingsDialog({ open, onOpenChange, settings, onSave, sync, syn
       <DialogContent className="max-w-xl">
         <DialogHeader>
           <DialogTitle>{t('settings.title')}</DialogTitle>
-          <DialogDescription>{t('settings.desc')}</DialogDescription>
         </DialogHeader>
         <DialogBody className="max-h-[min(74dvh,44rem)] overflow-x-hidden">
           <div className="settings-grid">
@@ -132,7 +127,11 @@ export function SettingsDialog({ open, onOpenChange, settings, onSave, sync, syn
                 onChange={(e) => setDraft({ ...draft, repo_url: e.target.value })}
                 placeholder={t('settings.repoPlaceholder')}
               />
-              <div className="settings-row-3">
+              <div className="settings-field">
+                <label className="field-label">{t('settings.branch')}</label>
+                <Input className="field-input field-branch" value={draft.branch} onChange={(e) => setDraft({ ...draft, branch: e.target.value })} placeholder="main" />
+              </div>
+              <div className="settings-row-2">
                 <div>
                   <label className="field-label">{t('settings.user')}</label>
                   <Input
@@ -152,15 +151,10 @@ export function SettingsDialog({ open, onOpenChange, settings, onSave, sync, syn
                     onChange={(e) => setDraft({ ...draft, git_token: e.target.value })}
                     placeholder={t('settings.tokenPlaceholder')}
                     autoComplete="off"
+                    inputMode="text"
                   />
                 </div>
-                <div>
-                  <label className="field-label">{t('settings.branch')}</label>
-                  <Input className="field-input" value={draft.branch} onChange={(e) => setDraft({ ...draft, branch: e.target.value })} placeholder="main" />
-                </div>
               </div>
-              <p className="field-hint">{t('settings.repoHint')}</p>
-              <p className="field-hint">{t('settings.tokenHint')}</p>
               <div className="settings-inline">
                 <Switch checked={draft.auto_sync} onCheckedChange={(v) => setDraft({ ...draft, auto_sync: v })} id="auto-sync" />
                 <label htmlFor="auto-sync" style={{ fontSize: 13 }}>{t('settings.autoSync')}</label>

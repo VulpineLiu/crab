@@ -182,6 +182,11 @@ button, input, textarea { font-family: inherit; }
 }
 .sync-card .dot { display: inline-block; width: 7px; height: 7px; border-radius: 50%; margin-right: 6px; background: var(--ll-green); }
 .sync-card .dot.error { background: var(--ll-red); }
+.sync-version {
+  margin-top: 7px; padding-top: 6px; text-align: right;
+  border-top: 1px dashed color-mix(in srgb, var(--ll-pencil-mark) 55%, transparent);
+  font-size: 10.5px; color: var(--ll-ink-muted);
+}
 
 /* ---- 笔记列表 ---- */
 .note-list {
@@ -292,7 +297,18 @@ mark { background: var(--ll-hi); color: var(--ll-ink); border-radius: 2px; }
 .icon-btn.plain.active { background: var(--ll-hi); box-shadow: 1px 1px 0 var(--ll-pencil-mark); }
 .rail-toggle { width: 100%; justify-content: center; margin-bottom: 8px; }
 
-.toolbar { display: flex; flex-wrap: wrap; gap: 5px; padding: 7px 18px; border-bottom: 1px dashed var(--ll-pencil-mark); background: var(--ll-paper); }
+.toolbar {
+  display: flex; align-items: center; flex-wrap: wrap; gap: 8px;
+  padding: 7px 18px; border-bottom: 1px dashed var(--ll-pencil-mark); background: var(--ll-paper);
+}
+/* Markdown 快捷工具：按「文字样式 / 块级结构 / 插入」分组，组间一条短竖线，
+   按钮本身不要各自的边框——一整条工具栏画满小方框反而看不清分组 */
+.tool-groups { display: flex; align-items: center; gap: 6px; }
+.tool-group { display: flex; align-items: center; gap: 1px; }
+.tool-group + .tool-group { padding-left: 7px; border-left: 1px dashed var(--ll-pencil-mark); }
+.tool-btn { color: var(--ll-ink-soft); }
+.tool-btn:hover { background: color-mix(in srgb, var(--ll-hi) 45%, transparent); color: var(--ll-ink); }
+.tool-glyph { font-family: var(--font-ui); font-size: 14px; font-weight: 700; line-height: 1; }
 .tag-row { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; padding: 8px 18px; border-bottom: 1px dashed var(--ll-pencil-mark); background: var(--ll-paper); }
 .tag-chip {
   display: inline-flex; align-items: center; gap: 5px; padding: 2px 9px;
@@ -404,17 +420,23 @@ mark { background: var(--ll-hi); color: var(--ll-ink); border-radius: 2px; }
 .settings-option-row { display: flex; align-items: center; gap: 10px; }
 .settings-option-row .field-label { margin: 0; width: 60px; flex: none; }
 .settings-block { border-top: 1px dashed var(--ll-pencil-mark); padding-top: 12px; }
-.settings-row-3 { display: grid; grid-template-columns: 1fr 1fr 88px; gap: 8px; margin-top: 8px; }
+.settings-field { margin-top: 8px; }
+.settings-row-2 { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin-top: 8px; }
 .settings-inline { display: flex; align-items: center; gap: 8px; margin-top: 10px; }
 .field-hint { font-size: 11px; line-height: 1.5; color: var(--ll-ink-muted); margin: 5px 0 0; }
 .field-label { display: block; font-size: 12px; font-weight: 700; margin-bottom: 5px; }
+/* 手写风格的边框：这些属性给 Input 的外框（frame）用，字号与内边距给真正的 <input> 用。
+   外框是固定高度的 flex 容器，把 padding 写在外框上会把 <input> 挤成十几像素高，
+   中文字面和密码圆点的上下半就会被裁掉（macOS 上尤其明显）。 */
 .field-input {
-  width: 100%; padding: 7px 10px; border: 1.5px solid var(--ll-pencil-mark);
+  width: 100%; border: 1.5px solid var(--ll-pencil-mark);
   border-radius: 7px 12px 8px 11px; background: var(--ll-paper); color: var(--ll-ink); outline: 0;
 }
+.field-input > input { font-size: 13px; line-height: 1.6; }
 .field-input:focus { border-color: var(--ll-ink-you); box-shadow: 2px 2px 0 color-mix(in srgb, var(--ll-hi) 60%, transparent); }
 .segmented { display: flex; gap: 6px; }
-.field-input.field-num { width: 78px; }
+.field-input.field-num { width: 4.75rem; flex: none; }
+.field-input.field-branch { width: 12rem; }
 
 /* 更新说明：release notes 是纯文本，按行渲染成标题/列表/段落 */
 .update-notes {

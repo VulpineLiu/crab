@@ -9,10 +9,18 @@
  *   node scripts/release.mjs --notes-file notes.md           # 从文件读多行说明
  *
  * 产物目录：src-tauri/target/release/bundle/
+ * 扫描 src-tauri/target 下各构建目标的 release/bundle（本机构建、universal-apple-darwin、
+ * x86_64-pc-windows-msvc 交叉编译的产物都在这里），只发布版本号对得上的安装包。
+ *
+ * 一次构建只产出当前平台的安装包，所以只替换自己构建到的平台，另一个平台沿用
+ * release 分支上已有的安装包与清单条目。
+ *
  * 发布分支结构：
  *   latest.json
  *   Crab_0.1.0_x64-setup.exe
- *   Crab_0.1.0_aarch64.dmg
+ *   Crab_0.1.0_universal.dmg
+ *
+ * 同时把本次的安装包按平台复制一份到 dist-release/<macos|windows>/。
  */
 import { execFileSync } from 'node:child_process'
 import fs from 'node:fs'
@@ -20,9 +28,21 @@ import path from 'node:path'
 import process from 'node:process'
 
 const ROOT = path.resolve(import.meta.dirname, '..')
-const BUNDLE = path.join(ROOT, 'src-tauri', 'target', 'release', 'bundle')
+const TARGETS = path.join(ROOT, 'src-tauri', 'target')
+// 产物目录跟着构建目标走：本机构建在 target/release/bundle，
+// 通用包在 target/universal-apple-darwin/release/bundle，Windows 交叉编译在
+// target/x86_64-pc-windows-msvc/release/bundle，所以直接扫 target 下所有 */release/bundle。
 const WORK = path.join(ROOT, '.release-work')
+// 打包结果按平台归档在项目根目录，方便直接取用（构建目录埋得比较深）
+const DIST = path.join(ROOT, 'dist-release')
 const BRANCH = 'release'
+
+const PLATFORM_OF = { dmg: 'macos', 'app.tar.gz': 'macos', 'setup.exe': 'windows', msi: 'windows' }
+function platformOf(file) {
+  const lower = file.toLowerCase()
+  for (const [needle, name] of Object.entries(PLATFORM_OF)) if (lower.endsWith(needle)) return name
+  return 'windows'
+}
 
 const args = process.argv.slice(2)
 const skipBuild = args.includes('--skip-build')
@@ -59,28 +79,50 @@ function remoteUrl() {
   return out
 }
 
+function bundleDirs() {
+  const dirs = []
+  if (!fs.existsSync(TARGETS)) return dirs
+  // target/{release, <triple>/release, universal-apple-darwin/release}/bundle
+  const push = (p) => { if (fs.existsSync(p)) dirs.push(p) }
+  push(path.join(TARGETS, 'release', 'bundle'))
+  for (const entry of fs.readdirSync(TARGETS, { withFileTypes: true })) {
+    if (!entry.isDirectory()) continue
+    push(path.join(TARGETS, entry.name, 'release', 'bundle'))
+  }
+  // 通用包排在前面：同一份 dmg 在两个目录里都有时用它的
+  return dirs.sort((a, b) => (a.includes('universal') ? -1 : 1) - (b.includes('universal') ? -1 : 1))
+}
+
 function collectAssets(version) {
   const found = []
-  const add = (dir, match) => {
-    const full = path.join(BUNDLE, dir)
+  const add = (base, dir, match) => {
+    const full = path.join(base, dir)
     if (!fs.existsSync(full)) return
     for (const f of fs.readdirSync(full)) {
       if (match.test(f)) found.push({ dir, file: f, path: path.join(full, f) })
     }
   }
   // Windows 只发 NSIS 的 setup.exe（msi 已不再构建，也不上传）
-  add('nsis', /-setup\.exe$/i)
-  add('dmg', /\.dmg$/i)
-  add('macos', /\.app\.tar\.gz$/i)
-  // 只发布本次版本的产物：bundle 目录里可能残留旧版本安装包
-  const current = found.filter((a) => a.file.includes(version))
-  if (current.length === 0) {
-    throw new Error(`没有在 ${BUNDLE} 找到 v${version} 的安装包，请先执行 npm run tauri build`)
+  for (const base of bundleDirs()) {
+    add(base, 'nsis', /-setup\.exe$/i)
+    add(base, 'dmg', /\.dmg$/i)
+    add(base, 'macos', /\.app\.tar\.gz$/i)
   }
-  found.length = 0
-  found.push(...current)
-  // 文件名带上版本号，便于多版本共存
+  // 同一份产物可能在多个目录里都有，保留先找到的
+  const unique = []
+  const seen = new Set()
   for (const a of found) {
+    if (seen.has(a.file)) continue
+    seen.add(a.file)
+    unique.push(a)
+  }
+  // 只发布本次版本的产物：bundle 目录里可能残留旧版本安装包
+  const current = unique.filter((a) => a.file.includes(version))
+  if (current.length === 0) {
+    throw new Error(`没有在 ${TARGETS}/*/release/bundle 找到 v${version} 的安装包，请先执行构建`)
+  }
+  // 文件名带上版本号，便于多版本共存
+  for (const a of current) {
     if (!a.file.includes(version)) {
       const ext = a.file.endsWith('.app.tar.gz') ? '.app.tar.gz' : path.extname(a.file)
       const base = a.file.slice(0, a.file.length - ext.length)
@@ -89,7 +131,7 @@ function collectAssets(version) {
       a.target = a.file
     }
   }
-  return found
+  return current
 }
 
 function prepareWorktree(url) {
@@ -138,6 +180,19 @@ const manifest = {
 
 // 发布分支只保留本次的安装包：清掉上一版残留（尤其是已不再发布的 msi）
 const keep = new Set(assets.map((a) => a.target))
+// 本次没构建到的平台沿用分支上已有的安装包：在 Mac 上只产出 dmg，
+// 顺手删掉 Windows 的 setup.exe 会让清单里的 windows 条目指向不存在的文件
+const builtPlatforms = new Set(assets.map((a) => platformOf(a.target)))
+for (const [key, asset] of Object.entries(previous.assets || {})) {
+  if (!asset?.file || builtPlatforms.has(key)) continue
+  const carried = path.join(WORK, path.basename(asset.file))
+  if (!fs.existsSync(carried)) continue
+  keep.add(path.basename(asset.file))
+  manifest.assets[key] = {
+    file: path.basename(asset.file),
+    size: fs.statSync(carried).size,
+  }
+}
 for (const f of fs.readdirSync(WORK)) {
   if (/\.(exe|msi|dmg)$/i.test(f) || /\.app\.tar\.gz$/i.test(f)) {
     if (!keep.has(f)) fs.rmSync(path.join(WORK, f), { force: true })
@@ -148,11 +203,18 @@ for (const f of fs.readdirSync(WORK)) {
 const rank = (file) => (/-setup\.exe$/i.test(file) ? 3 : /\.msi$/i.test(file) ? 2 : 1)
 for (const a of assets) {
   fs.copyFileSync(a.path, path.join(WORK, a.target))
-  const key = a.target.endsWith('.dmg') || a.target.endsWith('.app.tar.gz') ? 'macos' : 'windows'
+  const key = platformOf(a.target)
   const prevRank = manifest.assets[key] ? rank(manifest.assets[key].file) : 0
   if (rank(a.target) >= prevRank) {
     manifest.assets[key] = { file: a.target, size: fs.statSync(a.path).size }
   }
+}
+
+// 顺手在项目根目录留一份：dist-release/macos/、dist-release/windows/
+for (const a of assets) {
+  const outDir = path.join(DIST, platformOf(a.target))
+  fs.mkdirSync(outDir, { recursive: true })
+  fs.copyFileSync(a.path, path.join(outDir, a.target))
 }
 
 fs.writeFileSync(manifestPath, JSON.stringify(manifest, null, 2) + '\n')
@@ -161,4 +223,5 @@ fs.writeFileSync(path.join(WORK, 'README.md'), `# Crab 发布分支\n\n本分支
 execFileSync('git', ['add', '-A'], { cwd: WORK, stdio: 'inherit' })
 execFileSync('git', ['commit', '-m', `release v${version}`], { cwd: WORK, stdio: 'inherit' })
 execFileSync('git', ['push', '-u', 'origin', BRANCH], { cwd: WORK, stdio: 'inherit' })
-console.log(`\n✓ v${version} 已发布到 ${BRANCH} 分支\n`)
+console.log(`\n✓ v${version} 已发布到 ${BRANCH} 分支`)
+console.log(`  安装包已归档到 ${path.relative(ROOT, DIST)}：<${platformOf('a.dmg')} | ${platformOf('a-setup.exe')}>\n`)

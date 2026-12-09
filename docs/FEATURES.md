@@ -72,8 +72,9 @@ Bearer 风格的「无缝 Markdown」：输入标记即时生效语义，源码�
 - 本地 SQLite 为权威数据源；每次同步把笔记导出为带 frontmatter 的 `.md` 文件
 - frontmatter 保存：`id / title / tags / pinned / archived / deleted / updated_at / device_id`
 - 附件放在 `assets/<note-id>/`
-- 同步流程：fetch → pull → 逐条比对 → 写回 → commit → push
-- 冲突策略：以 `updated_at` 判定新旧；双方同时修改时保留两份（生成 `冲突副本`），不丢数据
+- 同步流程：对齐分支名 → fetch → 逐条比对 → 写回 → commit → push（被拒时合并后重试）
+- 冲突策略：以 `updated_at` 判定新旧；双方同时修改时远端胜出，本机那一版另存为 `（本地副本）` 笔记，不丢数据
+- 多端并发：目录锁串行化同一台机器上的多个客户端；push 被拒时 fetch + merge 后重试（最多 3 轮）；分支名按远端大小写自动纠正
 - 删除同步：tombstone 文件（frontmatter 标记 deleted），其他设备据此同步删除
 - 状态显示：上次同步时间、待提交数、错误详情
 - 手动同步 + 可配置自动同步间隔（默认关闭）

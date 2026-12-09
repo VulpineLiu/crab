@@ -64,16 +64,39 @@ interface PickedImage {
   left: number
 }
 
-const tools: Array<{ label: string; tip: TKey; before: string; after?: string }> = [
-  { label: 'H', tip: 'editor.tool.heading', before: '# ' },
-  { label: 'B', tip: 'editor.tool.bold', before: '**', after: '**' },
-  { label: 'I', tip: 'editor.tool.italic', before: '*', after: '*' },
-  { label: '☑', tip: 'editor.tool.todo', before: '- [ ] ' },
-  { label: '•', tip: 'editor.tool.list', before: '- ' },
-  { label: '❝', tip: 'editor.tool.quote', before: '> ' },
-  { label: '</>', tip: 'editor.tool.code', before: '```\n', after: '\n```' },
-  { label: '▦', tip: 'editor.tool.table', before: '| 列 1 | 列 2 |\n| --- | --- |\n| 内容 | 内容 |\n' },
-  { label: '↗', tip: 'editor.tool.link', before: '[', after: '](https://)' },
+/**
+ * Markdown 快捷工具。
+ *
+ * 图标优先用 Looseleaf 自带的手绘图标集，和侧栏、标题栏的笔触是一套东西；
+ * 图标集里没有对应的图形（标题、引用）才退化成字形，字形统一走 --font-ui，
+ * 不再出现 ☑ ❝ ▦ 这类系统 emoji 字体渲染出来的「另一种风格」。
+ * 按「文字样式 / 块级结构 / 插入」分三组，组间用一条虚线分隔，扫一眼就能找到。
+ */
+type Tool = {
+  key: string
+  tip: TKey
+  before: string
+  after?: string
+  icon?: string
+  glyph?: string
+}
+
+const toolGroups: Tool[][] = [
+  [
+    { key: 'heading', glyph: 'H', tip: 'editor.tool.heading', before: '# ' },
+    { key: 'bold', icon: 'bold', tip: 'editor.tool.bold', before: '**', after: '**' },
+    { key: 'italic', icon: 'italic', tip: 'editor.tool.italic', before: '*', after: '*' },
+  ],
+  [
+    { key: 'todo', icon: 'square-check', tip: 'editor.tool.todo', before: '- [ ] ' },
+    { key: 'list', icon: 'list', tip: 'editor.tool.list', before: '- ' },
+    { key: 'quote', glyph: '❞', tip: 'editor.tool.quote', before: '> ' },
+    { key: 'code', icon: 'code', tip: 'editor.tool.code', before: '```\n', after: '\n```' },
+  ],
+  [
+    { key: 'table', icon: 'table', tip: 'editor.tool.table', before: '| 列 1 | 列 2 |\n| --- | --- |\n| 内容 | 内容 |\n' },
+    { key: 'link', icon: 'link', tip: 'editor.tool.link', before: '[', after: '](https://)' },
+  ],
 ]
 
 export function Editor({ note, headings, onUpdate, onTogglePin, onToggleArchive, onDelete, onRestore, onPurge, onExport, onAddTag, onRemoveTag, onNotify }: Props) {
@@ -360,9 +383,25 @@ export function Editor({ note, headings, onUpdate, onTogglePin, onToggleArchive,
       )}
 
       <div className="toolbar">
-        {tools.map((tool) => (
-          <button key={tool.label} className="icon-btn" style={{ minWidth: 30, padding: '0 7px' }} onClick={() => applyTool(tool.before, tool.after)} title={t(tool.tip)}>{tool.label}</button>
-        ))}
+        <div className="tool-groups">
+          {toolGroups.map((group, gi) => (
+            <div className="tool-group" key={gi}>
+              {group.map((tool) => (
+                <Button
+                  key={tool.key}
+                  size="icon-sm"
+                  variant="ghost"
+                  className="tool-btn"
+                  onClick={() => applyTool(tool.before, tool.after)}
+                  title={t(tool.tip)}
+                  aria-label={t(tool.tip)}
+                >
+                  {tool.icon ? <Icon name={tool.icon} size={15} /> : <span className="tool-glyph">{tool.glyph}</span>}
+                </Button>
+              ))}
+            </div>
+          ))}
+        </div>
         <span style={{ flex: 1 }} />
         <button
           className={`icon-btn ${showOutline ? 'active' : ''}`}
@@ -372,11 +411,22 @@ export function Editor({ note, headings, onUpdate, onTogglePin, onToggleArchive,
         >
           <Icon name="outline" size={15} />
         </button>
-        {(['edit', 'split', 'preview'] as ViewMode[]).map((m) => (
-          <button key={m} className={`icon-btn ${view === m ? 'active' : ''}`} onClick={() => setView(m)} title={t(`editor.mode.${m}` as TKey)}>
-            {t(`editor.mode.${m}` as TKey)}
-          </button>
-        ))}
+        {/* 三个视图模式是一组互斥选项：做成一段连体开关，比三颗各自带边框的按钮
+            更容易看出「这是一组、当前在第几个」 */}
+        <div className="segmented" role="group" aria-label={t('editor.mode.label')}>
+          {(['edit', 'split', 'preview'] as ViewMode[]).map((m) => (
+            <Button
+              key={m}
+              size="xs"
+              variant={view === m ? 'default' : 'outline'}
+              onClick={() => setView(m)}
+              title={t(`editor.mode.${m}` as TKey)}
+              aria-pressed={view === m}
+            >
+              {t(`editor.mode.${m}` as TKey)}
+            </Button>
+          ))}
+        </div>
       </div>
 
       <div className="tag-row">

@@ -1,5 +1,6 @@
 import { invoke as tauriInvoke } from '@tauri-apps/api/core'
 import { extractTags, mergeTags } from '@/lib/tags'
+import { version as APP_VERSION } from '../../package.json'
 
 export interface Note {
   id: string
@@ -305,14 +306,14 @@ function mockInvoke(cmd: string, args: any = {}): Promise<any> {
       // 浏览器预览没有真实文件系统，直接存 data URL，预览同样能看到图片
       case 'save_image': return String(args.data || '')
       case 'image_data': return String(args.path || '')
-      case 'app_version': return '0.1.0'
+      case 'app_version': return APP_VERSION
       // 浏览器里验收「发现新版本」的界面：地址后面加 ?update=1
       case 'check_update': {
         if (!new URLSearchParams(window.location.search).get('update')) {
-          return { current: '0.1.0', latest: '0.1.0', notes: '', asset: '', size: 0, has_update: false }
+          return { current: APP_VERSION, latest: APP_VERSION, notes: '', asset: '', size: 0, has_update: false }
         }
         return {
-          current: '0.1.0',
+          current: APP_VERSION,
           latest: '0.1.9',
           asset: 'Crab_0.1.9_x64-setup.exe',
           size: 4_270_000,
