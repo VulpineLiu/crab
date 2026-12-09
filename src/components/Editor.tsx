@@ -7,6 +7,7 @@ import { copyImageToClipboard, extFromMime, readFileAsDataUrl } from '@/lib/asse
 import { useI18n, type TKey } from '@/lib/i18n'
 import { renderMarkdown } from '@/lib/markdown'
 import { extractTags, mergeTags } from '@/lib/tags'
+import { isImeKeyEvent } from '@/lib/ime'
 import 'highlight.js/styles/github.css'
 
 interface Props {
@@ -103,7 +104,6 @@ export function Editor({ note, headings, onUpdate, onTogglePin, onToggleArchive,
   const { t, locale } = useI18n()
   const [view, setView] = useState<ViewMode>('split')
   const [outlineOpen, setOutlineOpen] = useState(false)
-  const [tagDraft, setTagDraft] = useState('')
   const [picked, setPicked] = useState<PickedImage | null>(null)
   const [confirmPurge, setConfirmPurge] = useState(false)
   const taRef = useRef<HTMLTextAreaElement>(null)
@@ -434,11 +434,22 @@ export function Editor({ note, headings, onUpdate, onTogglePin, onToggleArchive,
         {shownTags.map((tag) => (
           <span key={tag} className="tag-chip">#{tag}<button onClick={() => onRemoveTag(tag)} title={t('editor.removeTag')}>×</button></span>
         ))}
+        {/* 非受控 + ref：受控写法每敲一个字都让 React 重渲染一次这个 input，
+            WKWebView 会把这次回写当成「外部改了文本」，直接掐断输入法的组合串，
+            中英混打时拼音刚露头就没了、光标也丢。文本交给 DOM 自己管，
+            React 只在提交时读一次，合成过程完全不被打断。 */}
         <Input
-          value={tagDraft}
-          onChange={(e) => setTagDraft(e.target.value)}
+          defaultValue=""
           onKeyDown={(e) => {
-            if (e.key === 'Enter' && tagDraft.trim()) { onAddTag(tagDraft.trim().replace(/^#/, '')); setTagDraft('') }
+            // 输入法按回车是在确认候选词，不是在提交标签
+            if (isImeKeyEvent(e)) return
+            if (e.key !== 'Enter') return
+            const el = e.currentTarget
+            const value = el.value.trim().replace(/^#/, '')
+            if (!value) return
+            onAddTag(value)
+            el.value = ''
+            el.focus()
           }}
           placeholder={t('editor.addTag')}
           className="w-28 h-7 text-xs"

@@ -3,6 +3,7 @@ import { Button } from '@/components/ui/button'
 import { Icon } from '@/components/ui/icon'
 import type { NoteCounts, NoteFilter, SyncStatus, Tag } from '@/lib/api'
 import { useI18n } from '@/lib/i18n'
+import { isImeKeyEvent } from '@/lib/ime'
 
 interface Props {
   filter: NoteFilter
@@ -39,6 +40,9 @@ export function Sidebar({ filter, onFilter, tags, counts, sync, syncing, version
   const [draft, setDraft] = useState('')
   const [editing, setEditing] = useState<string | null>(null)
   const [confirming, setConfirming] = useState<string | null>(null)
+  // 标签管理态：平时标签行只显示名字和计数，干净；按下标题行的「管理」按钮后
+  // 才常驻显示重命名/删除入口，同时让位隐藏计数（两边都要挤在行尾会打架）
+  const [managing, setManaging] = useState(false)
 
   const isActive = (kind: NoteFilter['kind'], tag?: string) => {
     if (filter.kind !== kind) return false
@@ -70,6 +74,7 @@ export function Sidebar({ filter, onFilter, tags, counts, sync, syncing, version
           onChange={(e) => setDraft(e.target.value)}
           onBlur={() => commitRename(tag.name)}
           onKeyDown={(e) => {
+            if (isImeKeyEvent(e)) return
             if (e.key === 'Enter') { e.preventDefault(); commitRename(tag.name) }
             else if (e.key === 'Escape') { setEditing(null); setDraft('') }
           }}
@@ -89,7 +94,7 @@ export function Sidebar({ filter, onFilter, tags, counts, sync, syncing, version
     return (
       <div
         key={tag.name}
-        className={`nav-item tag-item ${active ? 'active' : ''}`}
+        className={`nav-item tag-item ${active ? 'active' : ''} ${managing ? 'managing' : ''}`}
         role="button"
         tabIndex={0}
         onClick={() => onFilter({ kind: 'tag', tag: tag.name })}
@@ -98,7 +103,7 @@ export function Sidebar({ filter, onFilter, tags, counts, sync, syncing, version
       >
         {tag.pinned ? <Icon name="star" size={14} /> : <span className="tag-dot" style={{ background: tag.color }} />}
         <span className="tag-label">{tag.name}</span>
-        {!!tag.count && <span className="count">{tag.count}</span>}
+        {!!tag.count && !managing && <span className="count">{tag.count}</span>}
         <span className="tag-tools">
           <button
             title={t('nav.tag.rename')}
@@ -163,6 +168,15 @@ export function Sidebar({ filter, onFilter, tags, counts, sync, syncing, version
             >
               <Icon name="plus" size={12} />
             </button>
+            <button
+              className={`tag-add ${managing ? 'on' : ''}`}
+              onClick={() => setManaging((v) => !v)}
+              title={managing ? t('nav.tag.manageOff') : t('nav.tag.manage')}
+              aria-label={managing ? t('nav.tag.manageOff') : t('nav.tag.manage')}
+              aria-pressed={managing}
+            >
+              <Icon name="settings" size={12} />
+            </button>
           </div>
           {creating && (
             <input
@@ -173,6 +187,7 @@ export function Sidebar({ filter, onFilter, tags, counts, sync, syncing, version
               onChange={(e) => setDraft(e.target.value)}
               onBlur={commitCreate}
               onKeyDown={(e) => {
+                if (isImeKeyEvent(e)) return
                 if (e.key === 'Enter') { e.preventDefault(); commitCreate() }
                 else if (e.key === 'Escape') { setCreating(false); setDraft('') }
               }}
