@@ -129,12 +129,21 @@ button, input, textarea { font-family: inherit; }
   color: var(--ll-ink-muted); padding: 0 10px 6px;
   display: flex; align-items: center; gap: 6px;
 }
+/* 两个操作按钮挤在一组：只有这一层吃 margin-left:auto。
+   按钮各自写 auto 会被 flex 均分推成两段，加号跑到中间、设置贴到行尾 */
+.tag-actions { margin-left: auto; display: inline-flex; align-items: center; gap: 2px; }
 .tag-add {
-  margin-left: auto; border: 0; background: transparent; color: var(--ll-ink-muted);
+  border: 0; background: transparent; color: var(--ll-ink-muted);
   cursor: pointer; padding: 1px; border-radius: 4px; display: inline-flex; align-items: center;
 }
 .tag-add:hover { color: var(--ll-ink); background: color-mix(in srgb, var(--ll-hi) 55%, transparent); }
-.tag-add.on { color: var(--ll-marker); background: color-mix(in srgb, var(--ll-marker) 18%, transparent); }
+/* 开启态沿用侧栏「选中」的视觉语言（黄底 + 手绘偏移描边），一眼就看得出是开关被按下了。
+   之前用橙色底：橙色在本色板里是悬停提示色，看着像报错，而且和关闭态差别太小。
+   悬停不能再套用那条半透明底，否则按下的按钮一晃反而变淡。 */
+.tag-add.on, .tag-add.on:hover {
+  color: var(--ll-ink); background: var(--ll-hi);
+  box-shadow: 1px 1px 0 var(--ll-pencil-mark);
+}
 .tag-item { cursor: pointer; position: relative; }
 .tag-item .tag-label {
   flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;

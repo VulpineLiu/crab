@@ -103,7 +103,7 @@ export function Sidebar({ filter, onFilter, tags, counts, sync, syncing, version
       >
         {tag.pinned ? <Icon name="star" size={14} /> : <span className="tag-dot" style={{ background: tag.color }} />}
         <span className="tag-label">{tag.name}</span>
-        {!!tag.count && !managing && <span className="count">{tag.count}</span>}
+        {!managing && <span className="count">{tag.count}</span>}
         <span className="tag-tools">
           <button
             title={t('nav.tag.rename')}
@@ -160,23 +160,25 @@ export function Sidebar({ filter, onFilter, tags, counts, sync, syncing, version
         <div className="nav-section tag-section">
           <div className="nav-title">
             <span>{t('nav.section.tags')}</span>
-            <button
-              className="tag-add"
-              onClick={() => { setCreating(true); setDraft(''); setEditing(null); setConfirming(null) }}
-              title={t('nav.tag.add')}
-              aria-label={t('nav.tag.add')}
-            >
-              <Icon name="plus" size={12} />
-            </button>
-            <button
-              className={`tag-add ${managing ? 'on' : ''}`}
-              onClick={() => setManaging((v) => !v)}
-              title={managing ? t('nav.tag.manageOff') : t('nav.tag.manage')}
-              aria-label={managing ? t('nav.tag.manageOff') : t('nav.tag.manage')}
-              aria-pressed={managing}
-            >
-              <Icon name="settings" size={12} />
-            </button>
+            <div className="tag-actions">
+              <button
+                className="tag-add"
+                onClick={() => { setCreating(true); setDraft(''); setEditing(null); setConfirming(null) }}
+                title={t('nav.tag.add')}
+                aria-label={t('nav.tag.add')}
+              >
+                <Icon name="plus" size={12} />
+              </button>
+              <button
+                className={`tag-add ${managing ? 'on' : ''}`}
+                onClick={() => setManaging((v) => !v)}
+                title={managing ? t('nav.tag.manageOff') : t('nav.tag.manage')}
+                aria-label={managing ? t('nav.tag.manageOff') : t('nav.tag.manage')}
+                aria-pressed={managing}
+              >
+                <Icon name="settings" size={12} />
+              </button>
+            </div>
           </div>
           {creating && (
             <input
