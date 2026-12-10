@@ -216,10 +216,11 @@ pub fn configure(db: &Db, config: &SyncConfig, data_dir: &Path) -> Result<SyncSt
         "repo_url": config.repo_url,
         "branch": config.branch.clone().unwrap_or_else(|| "main".to_string()),
     }))?;
-    if !config.repo_url.trim().is_empty() {
-        let auth = auth_url(&config.repo_url, &settings);
-        ensure_repo(&sync_dir(data_dir), &auth, &settings.branch)?;
-    }
+    // 保存配置时不碰网络。以前这里直接 ensure_repo，等于替用户 clone 一遍仓库：
+    // 私有仓要先认证，大仓要拉全量，第一次填完地址点保存能卡上半分钟，
+    // 看着像存不上。仓库副本是同步才需要的东西，交给 sync_now 按需 clone，
+    // 分支名大小写对齐（resolve_branch）也在那一步做，这里只管把设置存下来。
+    let _ = data_dir;
     status(db, &settings)
 }
 

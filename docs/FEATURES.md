@@ -65,7 +65,13 @@ Bearer 风格的「无缝 Markdown」：输入标记即时生效语义，源码�
 
 ## 7. 导出与分享
 
-- v0.1：Markdown（.md）、纯文本（.txt）、HTML（.html）
+- 单篇导出：Markdown（.md）、纯文本（.txt）、HTML（.html）
+  - Markdown 导出到「以笔记名命名的文件夹」，图片一并拷进同级 `images/`，正文引用改成相对路径，
+    换一台机器、用别的编辑器打开都还能看图
+- 分类导出：列表标题行的二级菜单，把当前分类下的笔记（含图片）打包成一个 zip，
+  每篇一个同名文件夹，导出后自动打开所在目录
+- 分类导入：同一菜单里可选磁盘上的 `.md` 文件载入，同目录的图片一起收进库，
+  没有 frontmatter 的普通 Markdown（Obsidian、别家笔记软件导出的文件）也能导入
 - 后续：PDF、DOCX、JPG、RTF、ePub、TextBundle、打印
 
 ## 8. 同步（Crab 差异化核心）

@@ -20,7 +20,7 @@
 │  │ models.rs      Note / Tag / SyncConfig        │   │
 │  │ markdown.rs    标签提取 / 字数 / 大纲          │   │
 │  │ sync.rs        git2 同步引擎                   │   │
-│  │ export.rs      MD / TXT / HTML 导出            │   │
+│  │ export.rs      MD / TXT / HTML / zip          │   │
 │  └──────────────────────────────────────────────┘   │
 └─────────────────────┬───────────────────────────────┘
                       │ git fetch / pull / commit / push
@@ -110,8 +110,8 @@ crab_device: MAC-01
 
 `list_notes` / `get_note` / `create_note` / `update_note` / `delete_note` / `restore_note` /
 `purge_note` / `toggle_pin` / `toggle_archive` / `list_tags` / `update_tag` / `delete_tag` /
-`search_notes` / `get_outline` / `export_note` / `get_settings` / `update_settings` /
-`sync_status` / `configure_sync` / `sync_now` / `open_attachment`
+`search_notes` / `get_outline` / `export_note` / `export_category` / `import_markdown` /
+`get_settings` / `update_settings` / `sync_status` / `configure_sync` / `sync_now` / `open_attachment`
 
 ## 前端模块
 

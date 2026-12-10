@@ -45,6 +45,8 @@ function Workspace({ onLanguageChange }: { onLanguageChange: (lang: Lang) => voi
   const [checkingUpdate, setCheckingUpdate] = useState(false)
   const [updateDismissed, setUpdateDismissed] = useState(false)
   const [toast, setToast] = useState('')
+  // 导入/导出要读写磁盘，跑完之前把菜单锁住，免得连点两下打出两个 zip
+  const [fileBusy, setFileBusy] = useState(false)
   const pending = useRef<Partial<Note>>({})
   const timer = useRef<number | null>(null)
   const syncingRef = useRef(false)
@@ -220,6 +222,44 @@ function Workspace({ onLanguageChange }: { onLanguageChange: (lang: Lang) => voi
     notify(t('toast.settingsSaved'))
   }
 
+  /** 当前分类的名字，用作导出文件名 */
+  const categoryLabel = () => {
+    if (filter.kind === 'tag') return `#${filter.tag || ''}`
+    const titles: Record<NoteFilter['kind'], string> = {
+      notes: t('nav.all'), pinned: t('nav.pinned'), archived: t('nav.archived'),
+      trash: t('nav.trash'), tag: t('nav.section.tags'),
+    }
+    return titles[filter.kind]
+  }
+
+  const exportCategory = async () => {
+    setFileBusy(true)
+    try {
+      const path = await commands.exportCategory(filter, categoryLabel())
+      await refreshNotes()
+      notify(t('toast.exportedZip', { n: notes.length }))
+      // 打开所在目录并选中 zip，省得用户自己去 Documents 里翻
+      if (path) void commands.revealPath(path)
+    } catch (e) {
+      notify(t('toast.exportFailed', { error: String(e) }))
+    } finally { setFileBusy(false) }
+  }
+
+  const importMarkdown = async () => {
+    setFileBusy(true)
+    try {
+      const report = await commands.importMarkdown()
+      if (report.imported) {
+        await refreshNotes()
+        setTags(await commands.listTags())
+        notify(t('toast.imported', { n: report.imported }))
+      }
+      if (report.failed.length) notify(t('toast.importFailed', { n: report.failed.length, error: report.failed[0] }))
+    } catch (e) {
+      notify(t('toast.importError', { error: String(e) }))
+    } finally { setFileBusy(false) }
+  }
+
   const createTag = async (name: string) => {
     const clean = name.replace(/^#/, '').trim()
     if (!clean) return
@@ -316,6 +356,9 @@ function Workspace({ onLanguageChange }: { onLanguageChange: (lang: Lang) => voi
           update={update?.has_update && !updateDismissed ? update : null}
           onOpenUpdate={() => { setUpdateDismissed(false); setSettingsOpen(true) }}
           onDismissUpdate={() => setUpdateDismissed(true)}
+          onExportCategory={() => void exportCategory()}
+          onImportMarkdown={() => void importMarkdown()}
+          busy={fileBusy}
         />
         <Editor
           note={note}

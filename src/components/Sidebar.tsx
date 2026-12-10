@@ -161,14 +161,18 @@ export function Sidebar({ filter, onFilter, tags, counts, sync, syncing, version
           <div className="nav-title">
             <span>{t('nav.section.tags')}</span>
             <div className="tag-actions">
-              <button
-                className="tag-add"
-                onClick={() => { setCreating(true); setDraft(''); setEditing(null); setConfirming(null) }}
-                title={t('nav.tag.add')}
-                aria-label={t('nav.tag.add')}
-              >
-                <Icon name="plus" size={12} />
-              </button>
+              {/* 新建标签平时收着：管理态才露出 + 。
+                  两个按钮天天摆在标题行，看着像常驻功能，其实新建是低频操作 */}
+              {managing && (
+                <button
+                  className="tag-add"
+                  onClick={() => { setCreating(true); setDraft(''); setEditing(null); setConfirming(null) }}
+                  title={t('nav.tag.add')}
+                  aria-label={t('nav.tag.add')}
+                >
+                  <Icon name="plus" size={12} />
+                </button>
+              )}
               <button
                 className={`tag-add ${managing ? 'on' : ''}`}
                 onClick={() => setManaging((v) => !v)}

@@ -1,6 +1,6 @@
 [package]
 name = "crab"
-version = "0.1.13"
+version = "0.1.14"
 description = "Crab — a hand-drawn Markdown notebook with Git sync"
 authors = ["Crab"]
 edition = "2021"
@@ -23,6 +23,9 @@ uuid = { version = "1", features = ["v4"] }
 anyhow = "1"
 regex = "1"
 base64 = "0.22"
+tauri-plugin-dialog = "2"
+# 分类导出打包成 zip（与 nex_shift 一致，只要 deflate，别拖进一堆压缩算法）
+zip = { version = "8.6", default-features = false, features = ["deflate"] }
 
 # 升级助手要等旧进程退出，需要进程同步句柄；窗口标题栏配色走 DWM
 [target.'cfg(windows)'.dependencies]

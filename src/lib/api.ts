@@ -32,6 +32,12 @@ export interface Heading {
 }
 
 /** 侧边栏四个入口的计数（由后端直接统计，前端不再从列表结果反推） */
+/** 导入结果：成功几篇、失败的是哪些文件（失败原因要能让用户自己查） */
+export interface ImportReport {
+  imported: number
+  failed: string[]
+}
+
 export interface NoteCounts {
   notes: number
   pinned: number
@@ -175,6 +181,48 @@ function matches(note: Note, filter: NoteFilter) {
   return !note.archived
 }
 
+/**
+ * 浏览器预览里的「导入 Markdown」：没有系统对话框，退化成一个隐藏的文件选择框。
+ * 导入的图片没法落盘，只把正文收进来（真机由 Rust 负责拷图与改写路径）。
+ */
+function pickMarkdownForPreview(): Promise<ImportReport> {
+  return new Promise((resolve) => {
+    const input = document.createElement('input')
+    input.type = 'file'
+    input.accept = '.md,.markdown,text/markdown'
+    input.multiple = true
+    // 挂到文档里：游离节点的 change 事件在部分 WebView 里不派发
+    input.style.display = 'none'
+    document.body.appendChild(input)
+    input.onchange = async () => {
+      const files = Array.from(input.files || [])
+      const report: ImportReport = { imported: 0, failed: [] }
+      const s = db()
+      for (const file of files) {
+        try {
+          const raw = await file.text()
+          const body = raw.startsWith('---') && raw.includes('\n---', 3)
+            ? raw.slice(raw.indexOf('\n---', 3) + 4).replace(/^\s*\n/, '')
+            : raw
+          const title = (/^#\s+(.+)$/m.exec(body)?.[1] || file.name.replace(/\.(md|markdown)$/i, '')).trim()
+          const t = now()
+          s.notes.unshift({
+            id: uid(), title, content: body, tags: [], pinned: false, archived: false, trashed: false,
+            created_at: t, updated_at: t, device_id: 'PREVIEW', word_count: body.length,
+          })
+          report.imported += 1
+        } catch (e) {
+          report.failed.push(`${file.name}：${e}`)
+        }
+      }
+      save(s)
+      input.remove()
+      resolve(report)
+    }
+    input.click()
+  })
+}
+
 function mockInvoke(cmd: string, args: any = {}): Promise<any> {
   const s = db()
   const result = (() => {
@@ -308,6 +356,15 @@ function mockInvoke(cmd: string, args: any = {}): Promise<any> {
         }, 700))
       }
       case 'open_attachment': return true
+      // 浏览器预览里没有系统对话框，退化成 <input type=file>，导入的图片无法落盘只做正文
+      case 'import_markdown': return pickMarkdownForPreview()
+      case 'export_category': {
+        const blob = new Blob([String(args.name || 'notes')], { type: 'application/zip' })
+        const a = document.createElement('a')
+        a.href = URL.createObjectURL(blob); a.download = `${args.name || 'notes'}.zip`; a.click()
+        URL.revokeObjectURL(a.href)
+        return `Crab Exports/${args.name || 'notes'}.zip`
+      }
       case 'assets_root': return 'preview'
       // 浏览器预览没有真实文件系统，直接存 data URL，预览同样能看到图片
       case 'save_image': return String(args.data || '')
@@ -362,6 +419,8 @@ export const commands = {
   searchNotes: (query: string) => api<Note[]>('search_notes', { query }),
   getOutline: (id: string) => api<Heading[]>('get_outline', { id }),
   exportNote: (id: string, format: string) => api<string>('export_note', { id, format }),
+  exportCategory: (filter: NoteFilter, name: string) => api<string>('export_category', { filter, name }),
+  importMarkdown: () => api<ImportReport>('import_markdown'),
   revealPath: (path: string) => api('reveal_path', { path }),
   getSettings: () => api<Settings>('get_settings'),
   updateSettings: (patch: Partial<Settings>) => api<Settings>('update_settings', { patch }),

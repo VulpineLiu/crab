@@ -44,6 +44,9 @@ pub fn run() {
     let theme = db.settings().map(|s| s.theme).unwrap_or_else(|_| "paper".to_string());
 
     let app = tauri::Builder::default()
+        // 导入要弹系统文件选择框。对话框走 Rust 侧的 app.dialog()，
+        // 不经前端插件命令，省掉一套 capabilities 权限声明
+        .plugin(tauri_plugin_dialog::init())
         .manage(AppState { db, data_dir: dir })
         .setup(move |app| {
             // 首帧前就把标题栏刷成主题色，避免先闪一下系统默认的白
@@ -78,6 +81,8 @@ pub fn run() {
             commands::list_conflicts,
             commands::resolve_conflict,
             commands::export_note,
+            commands::export_category,
+            commands::import_markdown,
             commands::open_attachment,
             commands::reveal_path,
             commands::assets_root,

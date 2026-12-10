@@ -1,5 +1,13 @@
 import { Input } from '@/components/ui/input'
 import { Icon } from '@/components/ui/icon'
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuLabel,
+  DropdownMenuSeparator,
+  DropdownMenuTrigger,
+} from '@/components/ui/dropdown-menu'
 import type { Note, NoteFilter, UpdateInfo } from '@/lib/api'
 import { useI18n } from '@/lib/i18n'
 import { plainText } from '@/lib/markdown'
@@ -18,6 +26,12 @@ interface Props {
   update: UpdateInfo | null
   onOpenUpdate: () => void
   onDismissUpdate: () => void
+  /** 把当前分类下的笔记（含图片）打包成 zip 导出 */
+  onExportCategory: () => void
+  /** 从磁盘选 Markdown 导入 */
+  onImportMarkdown: () => void
+  /** 导入/导出正在跑，菜单项先禁用，避免重复点 */
+  busy: boolean
 }
 
 function highlight(text: string, query: string) {
@@ -27,7 +41,7 @@ function highlight(text: string, query: string) {
   return parts.map((p, i) => p.toLowerCase() === query.trim().toLowerCase() ? <mark key={i}>{p}</mark> : <span key={i}>{p}</span>)
 }
 
-export function NoteList({ notes, filter, query, onQuery, selectedId, onSelect, onNew, dense, onToggleDense, update, onOpenUpdate, onDismissUpdate }: Props) {
+export function NoteList({ notes, filter, query, onQuery, selectedId, onSelect, onNew, dense, onToggleDense, update, onOpenUpdate, onDismissUpdate, onExportCategory, onImportMarkdown, busy }: Props) {
   const { t } = useI18n()
 
   // 提示条只放一行：更新说明可能很长，详情留给设置里的排版块。
@@ -68,9 +82,38 @@ export function NoteList({ notes, filter, query, onQuery, selectedId, onSelect, 
         <div className="list-title-row">
           <div>
             <div className="list-title">{query ? t('list.searchTitle') : title}</div>
-            <div className="list-sub">{t('list.count', { n: notes.length })}</div>
           </div>
           <div className="list-actions">
+            <DropdownMenu>
+              <DropdownMenuTrigger asChild>
+                <button
+                  className="icon-btn plain"
+                  title={t('list.menu')}
+                  aria-label={t('list.menu')}
+                  disabled={busy}
+                >
+                  <Icon name="ellipsis" size={15} />
+                </button>
+              </DropdownMenuTrigger>
+              <DropdownMenuContent align="end" className="min-w-56">
+                <DropdownMenuLabel>{title}</DropdownMenuLabel>
+                <DropdownMenuSeparator />
+                <DropdownMenuItem disabled={busy} onSelect={onExportCategory}>
+                  <Icon name="archive" size={15} />
+                  <span className="flex-1">
+                    {busy ? t('list.busy') : t('list.exportZip')}
+                    <span className="menu-hint">{t('list.exportZipHint')}</span>
+                  </span>
+                </DropdownMenuItem>
+                <DropdownMenuItem disabled={busy} onSelect={onImportMarkdown}>
+                  <Icon name="file-plus" size={15} />
+                  <span className="flex-1">
+                    {t('list.importMd')}
+                    <span className="menu-hint">{t('list.importMdHint')}</span>
+                  </span>
+                </DropdownMenuItem>
+              </DropdownMenuContent>
+            </DropdownMenu>
             <button
               className={`icon-btn plain view-toggle ${dense ? 'on' : ''}`}
               onClick={onToggleDense}
