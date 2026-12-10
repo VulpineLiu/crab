@@ -84,6 +84,7 @@ export function NoteList({ notes, filter, query, onQuery, selectedId, onSelect, 
             <div className="list-title">{query ? t('list.searchTitle') : title}</div>
           </div>
           <div className="list-actions">
+            <button className="icon-btn plain" onClick={onNew} title={t('app.newNote')}><Icon name="plus" size={15} /></button>
             <DropdownMenu>
               <DropdownMenuTrigger asChild>
                 <button
@@ -92,38 +93,28 @@ export function NoteList({ notes, filter, query, onQuery, selectedId, onSelect, 
                   aria-label={t('list.menu')}
                   disabled={busy}
                 >
-                  <Icon name="ellipsis" size={15} />
+                  {/* 横向的 ⋯ 和「切换到简要视图」那种横向列表图标太像，竖向才看得出是「更多」 */}
+                  <Icon name="ellipsis-vertical" size={15} />
                 </button>
               </DropdownMenuTrigger>
-              <DropdownMenuContent align="end" className="min-w-56">
+              <DropdownMenuContent align="end" className="min-w-44">
                 <DropdownMenuLabel>{title}</DropdownMenuLabel>
                 <DropdownMenuSeparator />
                 <DropdownMenuItem disabled={busy} onSelect={onExportCategory}>
                   <Icon name="archive" size={15} />
-                  <span className="flex-1">
-                    {busy ? t('list.busy') : t('list.exportZip')}
-                    <span className="menu-hint">{t('list.exportZipHint')}</span>
-                  </span>
+                  <span className="flex-1">{busy ? t('list.busy') : t('list.exportZip')}</span>
                 </DropdownMenuItem>
                 <DropdownMenuItem disabled={busy} onSelect={onImportMarkdown}>
                   <Icon name="file-plus" size={15} />
-                  <span className="flex-1">
-                    {t('list.importMd')}
-                    <span className="menu-hint">{t('list.importMdHint')}</span>
-                  </span>
+                  <span className="flex-1">{t('list.importMd')}</span>
+                </DropdownMenuItem>
+                <DropdownMenuSeparator />
+                <DropdownMenuItem onSelect={onToggleDense}>
+                  <Icon name={dense ? 'layout-grid' : 'list'} size={15} />
+                  <span className="flex-1">{dense ? t('list.toDetailed') : t('list.toDense')}</span>
                 </DropdownMenuItem>
               </DropdownMenuContent>
             </DropdownMenu>
-            <button
-              className={`icon-btn plain view-toggle ${dense ? 'on' : ''}`}
-              onClick={onToggleDense}
-              title={dense ? t('list.toDetailed') : t('list.toDense')}
-              aria-label={dense ? t('list.toDetailed') : t('list.toDense')}
-              aria-pressed={dense}
-            >
-              <Icon name={dense ? 'layout-grid' : 'list'} size={15} />
-            </button>
-            <button className="icon-btn plain" onClick={onNew} title={t('app.newNote')}><Icon name="plus" size={15} /></button>
           </div>
         </div>
         <div style={{ marginTop: 10, position: 'relative' }}>

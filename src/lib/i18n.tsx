@@ -45,9 +45,7 @@ const zh = {
   'list.words': '{n} 字',
   'list.menu': '分类操作',
   'list.exportZip': '导出该分类为 Zip',
-  'list.exportZipHint': '含图片，解压后直接可看',
   'list.importMd': '导入 Markdown 文件',
-  'list.importMdHint': '选择磁盘上的 .md，图片一并带入',
   'list.busy': '处理中…',
 
   'time.justNow': '刚刚',
@@ -204,9 +202,7 @@ const en: Record<TKey, string> = {
   'list.words': '{n} words',
   'list.menu': 'Category actions',
   'list.exportZip': 'Export category as Zip',
-  'list.exportZipHint': 'Images included, unpack and read',
   'list.importMd': 'Import Markdown files',
-  'list.importMdHint': 'Pick .md files, images come along',
   'list.busy': 'Working…',
 
   'time.justNow': 'just now',
