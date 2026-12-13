@@ -97,7 +97,7 @@ npx tauri icon -o src-tauri/icons scripts/icon/crab.svg
 2. 打开 Crab → 设置 → 填写仓库地址与分支（默认 `main`）。
 3. 点击「立即同步」。
 
-Crab 自己不内置 git，同步与应用内升级都调用系统里的 git。检测不到时设置页会给出
+Crab 自己不内置 git，**笔记同步**调用系统里的 git（应用内升级不用 git，见下文）。检测不到时设置页会给出
 「安装 Git」按钮：macOS 走 Homebrew，Windows 走 winget（免管理员优先，实在需要才弹一次 UAC）。
 装完立刻复验并接着同步，状态卡上会显示用的是哪一份 git 及版本号——Apple 自带、Homebrew、
 Git for Windows 三者行为确有差异，排查同步问题时这是第一个要看的信息。
@@ -148,9 +148,13 @@ node scripts/release.mjs --skip-build             # 只上传已构建产物
 {
   "version": "0.2.0",
   "notes": "本次更新说明",
-  "assets": { "windows": { "file": "Crab_0.2.0_x64-setup.exe", "size": 12345678 } }
+  "assets": {
+    "windows": { "file": "Crab_0.2.0_x64-setup.exe", "size": 12345678, "sha256": "…" }
+  }
 }
 ```
+
+`sha256` 是客户端校验安装包用的指纹，缺这个字段时校验退化成只比大小。
 
 一次构建只产出当前平台的安装包，所以在一台机器上只能刷新一个平台：脚本只替换自己构建到的平台，
 另一个平台在 `release` 分支上已有的安装包与清单条目会原样保留（在 Mac 上发布不会弄坏 Windows 的升级）。
@@ -177,6 +181,15 @@ Windows 只发 NSIS 的 `setup.exe`（`bundle.targets` 里已去掉 msi），安
 `https://git.unissense.tech/mula/nex_crab.git` 的 `release` 分支拉取 `latest.json` 比较版本号
 ——**与用户自己的笔记同步仓库无关**，改了同步地址也不影响升级；发现新版本即可直接下载并启动安装程序
 （安装前请保存工作）。升级不走第三方服务器，只要该仓库能访问就能升级。
+
+升级通道是**两个 HTTP GET**，不再是 `git clone`：清单取
+`/raw/branch/release/latest.json`（几百字节），安装包只取当前平台那一个文件，地址由清单地址推导
+（`CRAB_UPDATE_URL` 可整条覆盖，测试与生产因此走同一条代码路径）。这样没有 git 的机器也能升级，
+每次检查更新也不再搬整条分支的历史（旧的 git 缓存实测长到 143 MB）。
+HTTP 客户端用系统自带的那一个（macOS/Linux `curl`，Windows `Invoke-WebRequest`），
+不引入额外的 TLS 依赖。下载完按清单里的 `sha256` 与大小核对，装之前再核一次——
+中间那段时间安装包躺在一个可写目录里；校验不过就地删掉，下次重新下载。
+缓存目录只保留当前要装的包，旧的随下载完成一并清走。
 
 ## 快捷键
 

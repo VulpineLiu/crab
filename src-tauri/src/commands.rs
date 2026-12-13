@@ -477,7 +477,9 @@ pub fn check_update(state: State<'_, AppState>) -> Result<UpdateInfo, String> {
 #[tauri::command(async)]
 pub fn install_update(app: tauri::AppHandle, state: State<'_, AppState>, asset: String) -> Result<String, String> {
     let settings = state.db.settings().map_err(|e| e.to_string())?;
-    let path = crate::updater::asset_path(&settings, &state.data_dir, &asset).map_err(|e| e.to_string())?;
+    // 命令是 async 的，这段下载跑在工作线程上，界面不卡；
+    // 按钮期间的「正在安装…」文案由前端负责
+    let path = crate::updater::download_asset(&settings, &state.data_dir, &asset).map_err(|e| e.to_string())?;
     crate::updater::install(&path, &state.data_dir).map_err(|e| e.to_string())?;
     let shown = path.display().to_string();
     // 安装程序已启动，稍后退出当前进程，避免文件被占用

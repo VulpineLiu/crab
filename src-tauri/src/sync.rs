@@ -250,7 +250,7 @@ pub fn configure(db: &Db, config: &SyncConfig, data_dir: &Path) -> Result<SyncSt
 }
 
 /// 对 URL 的用户信息做百分号编码（令牌里常有 @ : / 等字符）
-fn pct(s: &str) -> String {
+pub(crate) fn pct(s: &str) -> String {
     let mut out = String::new();
     for b in s.bytes() {
         match b {

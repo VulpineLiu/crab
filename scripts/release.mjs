@@ -23,6 +23,7 @@
  * 同时把本次的安装包按平台复制一份到 dist-release/<macos|windows>/。
  */
 import { execFileSync } from 'node:child_process'
+import crypto from 'node:crypto'
 import fs from 'node:fs'
 import path from 'node:path'
 import process from 'node:process'
@@ -38,6 +39,11 @@ const DIST = path.join(ROOT, 'dist-release')
 const BRANCH = 'release'
 
 const PLATFORM_OF = { dmg: 'macos', 'app.tar.gz': 'macos', 'setup.exe': 'windows', msi: 'windows' }
+// 客户端装之前要比对指纹，清单里没有 sha256 就退化成只比大小
+function sha256Of(file) {
+  return crypto.createHash('sha256').update(fs.readFileSync(file)).digest('hex')
+}
+
 function platformOf(file) {
   const lower = file.toLowerCase()
   for (const [needle, name] of Object.entries(PLATFORM_OF)) if (lower.endsWith(needle)) return name
@@ -191,6 +197,7 @@ for (const [key, asset] of Object.entries(previous.assets || {})) {
   manifest.assets[key] = {
     file: path.basename(asset.file),
     size: fs.statSync(carried).size,
+    sha256: sha256Of(carried),
   }
 }
 for (const f of fs.readdirSync(WORK)) {
@@ -206,7 +213,7 @@ for (const a of assets) {
   const key = platformOf(a.target)
   const prevRank = manifest.assets[key] ? rank(manifest.assets[key].file) : 0
   if (rank(a.target) >= prevRank) {
-    manifest.assets[key] = { file: a.target, size: fs.statSync(a.path).size }
+    manifest.assets[key] = { file: a.target, size: fs.statSync(a.path).size, sha256: sha256Of(a.path) }
   }
 }
 

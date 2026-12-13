@@ -23,6 +23,9 @@ uuid = { version = "1", features = ["v4"] }
 anyhow = "1"
 regex = "1"
 base64 = "0.22"
+# 安装包下载完比对指纹（与 nex_shift / nex_squid 一致：纯 Rust，不碰 C 工具链）
+sha2 = "0.10"
+hex = "0.4"
 tauri-plugin-dialog = "2"
 # 分类导出打包成 zip（与 nex_shift 一致，只要 deflate，别拖进一堆压缩算法）
 zip = { version = "8.6", default-features = false, features = ["deflate"] }

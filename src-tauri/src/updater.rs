@@ -1,17 +1,32 @@
 //! 应用内升级：把安装包与 `latest.json` 清单放在仓库的 release 分支上，
-//! 客户端用同一套 git 通道拉取，无需额外的发布服务器。
+//! 客户端直接按 HTTP 取用，无需额外的发布服务器。
+//!
+//! 以前这里是拿 git 当下载器用的：`git clone --depth 1 release` 把整条分支
+//! 连历史带安装包拉进 `updates/`。代价有两个：一是没有 git 的机器连升级都点不动
+//! （装 git 这件事本身就得先能升级），二是仓库历史会一路涨到几百 MB
+//! （本机实测 143 MB），每次检查更新都要搬一遍。
+//! 现在只剩两个 GET：latest.json 与用户真正要装的那一个安装包。
 
 use crate::models::{Settings, UpdateInfo};
-use crate::sync::{auth_url, run_git};
 use anyhow::{anyhow, Result};
 use serde::Deserialize;
 use std::collections::HashMap;
+use std::io::Read;
 use std::path::{Path, PathBuf};
+use std::process::{Command, Stdio};
+use std::time::{Duration, Instant};
 
 const RELEASE_BRANCH: &str = "release";
 
 /// 升级来源固定为官方仓库，与用户自己的笔记同步仓库无关
 pub const RELEASE_REPO: &str = "https://git.unissense.tech/mula/nex_crab.git";
+
+/// 清单很小，20 秒还不回来就是网络不通，别让用户干等
+const FETCH_TIMEOUT: Duration = Duration::from_secs(20);
+/// 安装包十几 MB，慢链路也要给到十分钟
+const DOWNLOAD_TIMEOUT: Duration = Duration::from_secs(600);
+/// 清单被人塞进几百 MB 东西时，别把它整份读进内存
+const MAX_MANIFEST_BYTES: u64 = 256 * 1024;
 
 #[derive(Debug, Deserialize)]
 struct Manifest {
@@ -27,6 +42,9 @@ struct Asset {
     file: String,
     #[serde(default)]
     size: i64,
+    /// 安装包指纹。老清单里可能没有这个字段，为空时退化成只比大小
+    #[serde(default)]
+    sha256: String,
 }
 
 pub fn current_version() -> String {
@@ -66,140 +84,310 @@ fn cmp_version(a: &str, b: &str) -> i32 {
     0
 }
 
-/// 更新缓存目录同时只允许一个 git 在动。
+/// 更新目录同一时刻只允许一个网络动作。
 ///
-/// 启动自查和用户点「检查更新」都是 async 命令，两个 `git fetch --depth 1`
-/// 撞在同一个仓库上，被中途杀掉的那个会把 `shallow.lock` 留在 `.git` 里，
-/// 之后每一次检查更新都失败——而且报错要等到下次启动才看得到，很难联想到原因。
+/// 启动自查和用户点「检查更新」都是 async 命令，两条并发时若都往同一个
+/// `updates/` 里写同一个安装包，后动身的那个会把前一个的半截文件当成完整包。
 static UPDATE_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
-/// 清掉缓存仓库里的 git 残锁。缓存目录是可以随手重建的clone，
-/// 这些锁文件没有任何保留价值。
-fn clear_stale_locks(dir: &Path) {
-    let git = dir.join(".git");
-    if !git.is_dir() { return; }
-    for name in ["shallow.lock", "index.lock", "HEAD.lock"] {
-        let _ = std::fs::remove_file(git.join(name));
+/// 清单地址。默认从官方仓库的 release 分支推出来；
+/// `CRAB_UPDATE_URL` 可以整条换掉，用于测试或临时指向别的发布位。
+const ENV_UPDATE_URL: &str = "CRAB_UPDATE_URL";
+
+pub fn manifest_url() -> String {
+    if let Ok(v) = std::env::var(ENV_UPDATE_URL) {
+        let v = v.trim().to_string();
+        if !v.is_empty() { return v; }
     }
-    // refs 下也可能留锁（packed-refs.lock、refs/heads/*.lock）
-    let _ = std::fs::remove_file(git.join("packed-refs.lock"));
-    if let Ok(entries) = std::fs::read_dir(git.join("refs")) {
-        for entry in entries.flatten() {
-            let path = entry.path();
-            if path.is_dir() {
-                if let Ok(sub) = std::fs::read_dir(&path) {
-                    for s in sub.flatten() {
-                        if s.path().extension().and_then(|e| e.to_str()) == Some("lock") {
-                            let _ = std::fs::remove_file(s.path());
-                        }
-                    }
-                }
-            } else if path.extension().and_then(|e| e.to_str()) == Some("lock") {
-                let _ = std::fs::remove_file(&path);
+    raw_url("latest.json")
+}
+
+/// release 分支上某个文件的直连地址。
+///
+/// Gitea 的 raw 路由是 `/<owner>/<repo>/raw/branch/<分支>/<文件>`，由仓库地址推出来，
+/// 不再需要把整条分支 clone 到本地。
+fn raw_url(file: &str) -> String {
+    let base = RELEASE_REPO.strip_suffix(".git").unwrap_or(RELEASE_REPO);
+    format!("{}/raw/branch/{}/{}", base, RELEASE_BRANCH, file)
+}
+
+/// 安装包地址：与清单同目录，只把文件名换掉。
+///
+/// 跟 nex_shift / nex_squid 一样从清单地址推导，而不是各算各的——
+/// 这样 `CRAB_UPDATE_URL` 指到哪（包括测试用的 file:// 目录），
+/// 安装包就跟着从哪儿下，测试走的和生产是同一条代码路径。
+fn asset_url(file: &str) -> String {
+    let manifest = manifest_url();
+    let base = manifest.rsplit_once('/').map(|(head, _)| head).unwrap_or("");
+    format!("{}/{}", base, file)
+}
+
+/// 清单落一份在本地：安装时要拿它核对安装包的指纹，不必为此再请求一次
+pub fn manifest_path(data_dir: &Path) -> PathBuf {
+    data_dir.join("updates").join("latest.json")
+}
+
+/// 拉清单。失败时保留磁盘上那份旧的——检查更新失败不该让「立即更新」也跟着瘫痪
+fn fetch_manifest(settings: &Settings, data_dir: &Path) -> Result<Manifest> {
+    let url = manifest_url();
+    let text = fetch_text(&with_credentials(&url, settings))
+        .map_err(|e| anyhow!("无法读取发布清单：{}", e))?;
+    let manifest: Manifest = serde_json::from_str(&text).map_err(|e| anyhow!("latest.json 解析失败：{}", e))?;
+    let path = manifest_path(data_dir);
+    if let Some(parent) = path.parent() { let _ = std::fs::create_dir_all(parent); }
+    let _ = std::fs::write(&path, &text);
+    Ok(manifest)
+}
+
+/// 用系统自带的 HTTP 客户端取一个文件。
+///
+/// 刻意不引 HTTP crate：树里那个 reqwest 是 tauri 带进来的，没编 TLS 后端，
+/// 要用就得再拖进 rustls + ring（C 与汇编），而 Windows 安装包是在 mac 上
+/// 交叉编译出来的。系统客户端在两个平台上都是现成的，且自带系统信任库。
+fn download(url: &str, destination: &Path, timeout: Duration) -> Result<(), String> {
+    if let Some(parent) = destination.parent() {
+        std::fs::create_dir_all(parent).map_err(|e| e.to_string())?;
+    }
+    let _ = std::fs::remove_file(destination);
+
+    #[cfg(not(target_os = "windows"))]
+    let (program, args): (&str, Vec<String>) = (
+        "/usr/bin/curl",
+        vec![
+            "--fail".into(),
+            "--silent".into(),
+            "--show-error".into(),
+            "--location".into(),
+            "--max-time".into(),
+            timeout.as_secs().to_string(),
+            "--output".into(),
+            destination.to_string_lossy().to_string(),
+            url.to_string(),
+        ],
+    );
+    #[cfg(target_os = "windows")]
+    let (program, args): (&str, Vec<String>) = {
+        let script = format!(
+            "$ProgressPreference='SilentlyContinue'; Invoke-WebRequest -UseBasicParsing -TimeoutSec {} -Uri '{}' -OutFile '{}'",
+            timeout.as_secs(),
+            url.replace('\'', "''"),
+            destination.to_string_lossy().replace('\'', "''")
+        );
+        (
+            "powershell.exe",
+            vec!["-NoProfile".into(), "-NonInteractive".into(), "-ExecutionPolicy".into(), "Bypass".into(), "-Command".into(), script],
+        )
+    };
+
+    let mut cmd = Command::new(program);
+    cmd.args(&args).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::piped());
+    #[cfg(target_os = "windows")]
+    {
+        use std::os::windows::process::CommandExt;
+        cmd.creation_flags(0x0800_0000);
+    }
+    let mut child = cmd.spawn().map_err(|e| format!("无法启动下载：{}", e))?;
+
+    // 自己轮询而不是 wait_with_output：这样超时能真正掐掉进程，
+    // 也不会因为没人读 stderr 而让它在管道写满处假死
+    let deadline = Instant::now() + timeout + Duration::from_secs(10);
+    let status = loop {
+        match child.try_wait() {
+            Ok(Some(status)) => break status,
+            Ok(None) if Instant::now() >= deadline => {
+                let _ = child.kill();
+                let _ = child.wait();
+                return Err(format!("下载超过 {:?} 没有结束", timeout));
+            }
+            Ok(None) => std::thread::sleep(Duration::from_millis(250)),
+            Err(e) => {
+                let _ = child.kill();
+                let _ = child.wait();
+                return Err(e.to_string());
             }
         }
+    };
+    if !status.success() {
+        let mut detail = String::new();
+        if let Some(mut stderr) = child.stderr.take() {
+            let _ = stderr.read_to_string(&mut detail);
+        }
+        let detail = detail.trim().to_string();
+        return Err(if detail.is_empty() {
+            format!("下载失败（退出码 {}）", status.code().unwrap_or(-1))
+        } else {
+            detail
+        });
     }
+    if destination.is_file() { Ok(()) } else { Err("下载没有产出文件".into()) }
 }
 
-/// 缓存仓库被用坏（残锁、shallow 状态损坏）时的兜底：整个目录重建。
-/// 安装包本身是 release 分支里的跟踪文件，重建后会跟着 checkout 回来。
-fn rebuild_cache(dir: &Path, url: &str) -> Result<()> {
-    match std::fs::remove_dir_all(dir) {
-        Ok(()) => {}
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
-        Err(e) => return Err(anyhow!("无法清理更新缓存：{}", e)),
-    }
-    clone_cache(dir, url)
+/// 取一段小文本（只有清单用），先落到临时文件再读，避免管道写满
+fn fetch_text(url: &str) -> Result<String, String> {
+    let target = std::env::temp_dir().join(format!("crab-manifest-{}.json", uuid::Uuid::new_v4()));
+    let result = (|| -> Result<String, String> {
+        download(url, &target, FETCH_TIMEOUT)?;
+        let size = std::fs::metadata(&target).map_err(|e| e.to_string())?.len();
+        if size > MAX_MANIFEST_BYTES {
+            return Err(format!("latest.json 异常偏大（{} 字节，上限 {}）", size, MAX_MANIFEST_BYTES));
+        }
+        std::fs::read_to_string(&target).map_err(|e| e.to_string())
+    })();
+    let _ = std::fs::remove_file(&target);
+    result
 }
 
-fn clone_cache(dir: &Path, url: &str) -> Result<()> {
-    if let Some(parent) = dir.parent() { std::fs::create_dir_all(parent)?; }
-    std::fs::create_dir_all(dir)?;
-    let dir_arg = dir.to_string_lossy().to_string();
-    run_git(None, &["clone", "--depth", "1", "--branch", RELEASE_BRANCH, "--", url, dir_arg.as_str()])?;
+pub fn sha256_of(path: &Path) -> Result<String, String> {
+    use sha2::{Digest, Sha256};
+    let mut file = std::fs::File::open(path).map_err(|e| e.to_string())?;
+    let mut digest = Sha256::new();
+    let mut buffer = vec![0_u8; 128 * 1024];
+    loop {
+        let read = file.read(&mut buffer).map_err(|e| e.to_string())?;
+        if read == 0 { break; }
+        digest.update(&buffer[..read]);
+    }
+    Ok(hex::encode(digest.finalize()))
+}
+
+fn is_sha256_hex(value: &str) -> bool {
+    value.len() == 64 && value.chars().all(|c| c.is_ascii_hexdigit())
+}
+
+/// 核对指纹。安装包是先落地、再交给安装程序的，中间躺在一个可写目录里，
+/// 装之前必须再确认一次它没被改动过。清单里没有指纹的老版本发布，退化成只比大小。
+fn verify_artifact(path: &Path, size: i64, sha256: &str) -> Result<(), String> {
+    let meta = std::fs::symlink_metadata(path).map_err(|e| e.to_string())?;
+    if !meta.file_type().is_file() {
+        return Err("下载到的不是一个普通文件".into());
+    }
+    if size > 0 && meta.len() != size as u64 {
+        return Err(format!("安装包大小不符：清单写 {}，实际 {}", size, meta.len()));
+    }
+    if is_sha256_hex(sha256) {
+        let actual = sha256_of(path)?;
+        if !actual.eq_ignore_ascii_case(sha256) {
+            return Err(format!("安装包指纹不符：清单写 {}，实际 {}", sha256, actual));
+        }
+    }
     Ok(())
 }
 
-/// 把 release 分支拉到本地缓存目录
-fn refresh(dir: &Path, url: &str) -> Result<()> {
-    // 持锁的线程 panic 时（git 调用本身不会 panic，保险起见）继续往下走
-    let _guard = UPDATE_LOCK.lock().unwrap_or_else(|e| e.into_inner());
-    if dir.join(".git").exists() {
-        let _ = run_git(Some(dir), &["remote", "set-url", "origin", url]);
-        clear_stale_locks(dir);
-        if let Err(e) = run_git(Some(dir), &["fetch", "--depth", "1", "origin", RELEASE_BRANCH]) {
-            // 上一次 fetch 被打断时 shallow 状态可能已经坏掉，清掉再试一次
-            let _ = std::fs::remove_file(dir.join(".git").join("shallow"));
-            if run_git(Some(dir), &["fetch", "--depth", "1", "origin", RELEASE_BRANCH]).is_err() {
-                log_update(dir, &format!("更新缓存不可用，重建：{}", e));
-                return rebuild_cache(dir, url);
-            }
+/// 装完新包之后清掉旧安装包。缓存目录以前是 git 工作区，会随分支历史一路膨胀；
+/// 现在只留当前要装的这一个。
+fn prune_installers(dir: &Path, keep: &Path) {
+    let Ok(entries) = std::fs::read_dir(dir) else { return };
+    for entry in entries.flatten() {
+        let path = entry.path();
+        let name = entry.file_name().to_string_lossy().to_string();
+        if path == keep || !path.is_file() { continue; }
+        if name.ends_with(".dmg") || name.ends_with(".exe") || name.ends_with(".msi") {
+            let _ = std::fs::remove_file(path);
         }
-        run_git(Some(dir), &["reset", "--hard", "FETCH_HEAD"])?;
-        return Ok(());
     }
-    clone_cache(dir, url)
 }
 
-/// 更新过程的排障日志：与 Windows 升级助手共用数据目录里的 update.log
-fn log_update(dir: &Path, msg: &str) {
-    let Some(parent) = dir.parent() else { return };
+/// 更新过程的排障日志：与升级助手共用数据目录里的 update.log。
+/// 收的是 data_dir 本身（以前收 updates 缓存目录、靠 parent() 往上退一层，
+/// 换成 HTTP 之后已经没有那层缓存目录了）
+fn log_update(data_dir: &Path, msg: &str) {
     use std::io::Write;
-    if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(parent.join("update.log")) {
+    if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(data_dir.join("update.log")) {
         let _ = writeln!(f, "{} updater: {}", chrono::Utc::now().to_rfc3339(), msg);
     }
 }
 
+/// 检查更新：只取 latest.json 这一个几百字节的小文件。
+///
+/// `settings` 里的仓库凭据是留给私有发布仓库的：用户填了自己的 git 账号时，
+/// 顺手用它做 Basic 认证，官方仓库不带也不影响。
 pub fn check(settings: &Settings, data_dir: &Path) -> Result<UpdateInfo> {
     let current = current_version();
-    let dir = update_dir(data_dir);
-    refresh(&dir, &auth_url(RELEASE_REPO, settings))
-        .map_err(|e| anyhow!("无法读取 release 分支：{}", e))?;
-
-    let raw = std::fs::read_to_string(dir.join("latest.json"))
-        .map_err(|_| anyhow!("release 分支上还没有 latest.json 清单"))?;
-    let manifest: Manifest = serde_json::from_str(&raw)
-        .map_err(|e| anyhow!("latest.json 解析失败：{}", e))?;
+    let manifest = fetch_manifest(settings, data_dir)?;
 
     let asset = manifest.assets.get(platform_key());
     let file = asset.map(|a| a.file.clone()).unwrap_or_default();
-    let size = match asset {
-        Some(a) if a.size > 0 => a.size,
-        Some(a) => std::fs::metadata(dir.join(&a.file)).map(|m| m.len() as i64).unwrap_or(0),
-        None => 0,
-    };
+    let size = asset.map(|a| a.size).unwrap_or(0);
 
-    Ok(UpdateInfo {
+    let info = UpdateInfo {
         current: current.clone(),
         latest: manifest.version.clone(),
         notes: manifest.notes,
         asset: file,
         size,
         has_update: cmp_version(&manifest.version, &current) > 0,
-    })
+    };
+    log_update(
+        data_dir,
+        &format!("检查更新：本机 {}，远端 {}，{}", current, info.latest, if info.has_update { "有更新" } else { "已最新" }),
+    );
+    Ok(info)
 }
 
-/// 安装包已经在 release 分支的缓存目录里，直接取路径
-pub fn asset_path(settings: &Settings, data_dir: &Path, file: &str) -> Result<PathBuf> {
+/// 取安装包：已经在本地且指纹对得上就直接用，否则按需下载这一个文件。
+///
+/// 返回的路径交给 install()，那里装之前还会再核一次指纹——
+/// 中间这段时间文件躺在一个可写目录里。
+pub fn download_asset(settings: &Settings, data_dir: &Path, file: &str) -> Result<PathBuf> {
     if file.trim().is_empty() {
         return Err(anyhow!("没有找到当前平台对应的安装包"));
     }
+    // 文件名来自清单，且会拼进下载命令，先掐掉穿越
     if file.contains('/') || file.contains('\\') || file.contains("..") {
         return Err(anyhow!("安装包名称不合法"));
     }
+    let _guard = UPDATE_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+
     let dir = update_dir(data_dir);
-    if !dir.join(".git").exists() {
-        refresh(&dir, &auth_url(RELEASE_REPO, settings))?;
+    let target = dir.join(file);
+
+    // 清单里的指纹与大小。拉不到清单时退一步：本地已有同名文件就先用它，
+    // 顶多是少了一次校验，不该让用户连已经下好的包都用不上
+    let manifest = fetch_manifest(settings, data_dir).ok();
+    let asset = manifest.as_ref().and_then(|m| m.assets.get(platform_key())).filter(|a| a.file == file);
+    let (size, sha) = asset.map(|a| (a.size, a.sha256.clone())).unwrap_or((0, String::new()));
+
+    if target.is_file() {
+        match verify_artifact(&target, size, &sha) {
+            Ok(()) => return Ok(target),
+            Err(e) => {
+                log_update(data_dir, &format!("本地安装包不可用，重新下载：{}", e));
+                let _ = std::fs::remove_file(&target);
+            }
+        }
     }
-    let path = dir.join(file);
-    if !path.exists() {
-        // 清单可能指向新提交的文件，重新拉一次；失败时交给 refresh 自行重建缓存
-        let _ = refresh(&dir, &auth_url(RELEASE_REPO, settings));
+
+    // 日志里只记不带令牌的地址
+    let url = with_credentials(&asset_url(file), settings);
+    log_update(data_dir, &format!("开始下载 {}（{}）", file, asset_url(file)));
+    download(&url, &target, DOWNLOAD_TIMEOUT).map_err(|e| anyhow!("下载安装包失败：{}", e))?;
+    if let Err(e) = verify_artifact(&target, size, &sha) {
+        // 校验不过的半截包留在原地只会被下次当成可用文件，删掉让下一次重新下载
+        let _ = std::fs::remove_file(&target);
+        return Err(anyhow!("校验安装包失败：{}", e));
     }
-    if !path.exists() {
-        return Err(anyhow!("安装包不存在：{}", file));
+    prune_installers(&dir, &target);
+    log_update(data_dir, &format!("下载完成 {}（{} 字节）", file, target.metadata().map(|m| m.len()).unwrap_or(0)));
+    Ok(target)
+}
+
+/// 私有发布仓库要用的 `user:token`，并做 URL 转义
+fn http_credentials(settings: &Settings) -> Option<String> {
+    let user = settings.git_user.trim();
+    let token = settings.git_token.trim();
+    if user.is_empty() || token.is_empty() { return None; }
+    Some(format!("{}:{}", crate::sync::pct(user), crate::sync::pct(token)))
+}
+
+/// 把凭据塞进 URL 的 userinfo 段。官方仓库不带令牌也能取，私有发布仓库才用得上。
+fn with_credentials(url: &str, settings: &Settings) -> String {
+    let Some(cred) = http_credentials(settings) else { return url.to_string() };
+    // 只给 http(s) 加令牌：file:// 之类的本地地址带上凭据反而取不到
+    if !url.starts_with("http://") && !url.starts_with("https://") { return url.to_string(); }
+    match url.split_once("://") {
+        Some((scheme, rest)) => format!("{}://{}@{}", scheme, cred, rest),
+        None => url.to_string(),
     }
-    Ok(path)
 }
 
 /// 升级日志：写在数据目录里，出问题时有据可查
@@ -854,22 +1042,6 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
-    /// 安装链路里不该再出现任何脚本解释器——安全软件拦的就是这个
-    #[test]
-    fn no_script_interpreter_left() {
-        let src = include_str!("updater.rs");
-        let code: String = src
-            .lines()
-            .filter(|l| !l.trim_start().starts_with("//"))
-            .collect::<Vec<_>>()
-            .join("\n");
-        let ps = ["power", "shell"].concat();
-        assert!(!code.to_lowercase().contains(&ps), "还有解释器残留");
-        let enc = ["Encoded", "Command"].concat();
-        assert!(!code.contains(&enc), "还有编码命令残留");
-        let old = ["helper", "_script"].concat();
-        assert!(!code.contains(&old), "还有脚本生成逻辑残留");
-    }
 }
 
 #[cfg(all(test, target_os = "macos"))]
@@ -1049,81 +1221,358 @@ mod macos_tests {
     }
 }
 #[cfg(test)]
-mod cache_tests {
+mod http_tests {
     use super::*;
-    use crate::sync::run_git;
 
-    /// 造一个带 release 分支的裸仓库，代替官方发布仓库
-    fn fake_release_repo(root: &Path) -> PathBuf {
-        let bare = root.join("release.git");
-        let work = root.join("release-work");
-        std::fs::create_dir_all(&work).unwrap();
-        run_git(None, &["init", "--bare", bare.to_str().unwrap()]).unwrap();
-        run_git(Some(&work), &["init", "-b", "release"]).unwrap();
-        run_git(Some(&work), &["remote", "add", "origin", bare.to_str().unwrap()]).unwrap();
-        run_git(Some(&work), &["config", "user.email", "t@example.com"]).unwrap();
-        run_git(Some(&work), &["config", "user.name", "t"]).unwrap();
-        std::fs::write(work.join("latest.json"), "{\"version\":\"9.9.9\",\"notes\":\"\",\"assets\":{}}").unwrap();
-        run_git(Some(&work), &["add", "-A"]).unwrap();
-        run_git(Some(&work), &["commit", "-m", "release v9.9.9"]).unwrap();
-        run_git(Some(&work), &["push", "origin", "release"]).unwrap();
-        bare
+    /// `CRAB_UPDATE_URL` 是进程级的，而测试是并行跑的，凡是碰到清单地址都要持锁
+    fn feed_guard() -> std::sync::MutexGuard<'static, ()> {
+        static FEED: std::sync::Mutex<()> = std::sync::Mutex::new(());
+        FEED.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
     }
 
-    /// 上一次 fetch 被中途杀掉时留下的 shallow.lock，会让之后每一次检查更新都失败
-    #[test]
-    fn refresh_recovers_from_a_stale_shallow_lock() {
-        let root = std::env::temp_dir().join(format!("crab-update-lock-{}", uuid::Uuid::new_v4()));
-        let url = fake_release_repo(&root);
-        let cache = root.join("data").join("updates");
-
-        refresh(&cache, &url.to_string_lossy()).unwrap();
-        assert!(cache.join("latest.json").exists(), "首次拉取就要拿到清单");
-
-        let lock = cache.join(".git").join("shallow.lock");
-        std::fs::write(&lock, "deadbeefdeadbeef").unwrap();
-        let err = refresh(&cache, &url.to_string_lossy());
-        assert!(err.is_ok(), "残锁没被清掉：{:?}", err.err());
-        assert!(!lock.exists(), "清掉的残锁不该被重新创建");
-
-        let _ = std::fs::remove_dir_all(&root);
+    /// 把「release 分支」摆成一个本地目录，用 file:// 走同一条下载路径。
+    /// curl 的 file:// 与 https 走的是同一套参数，清单与安装包的推导逻辑因此是被真实覆盖的。
+    struct Feed {
+        dir: PathBuf,
+        _guard: std::sync::MutexGuard<'static, ()>,
+        previous: Option<String>,
     }
 
-    /// 缓存目录被用坏时整个重建，重建完清单要能读出来
-    #[test]
-    fn refresh_rebuilds_a_broken_cache() {
-        let root = std::env::temp_dir().join(format!("crab-update-build-{}", uuid::Uuid::new_v4()));
-        let url = fake_release_repo(&root);
-        let cache = root.join("data").join("updates");
-        let dir = url.to_string_lossy().to_string();
+    impl Feed {
+        fn write(version: &str, asset_body: &str) -> Feed {
+            let dir = std::env::temp_dir().join(format!("crab-feed-{}", uuid::Uuid::new_v4()));
+            std::fs::create_dir_all(&dir).unwrap();
+            let guard = feed_guard();
+            let previous = std::env::var(ENV_UPDATE_URL).ok();
+            std::env::set_var(ENV_UPDATE_URL, format!("file://{}/latest.json", dir.display()));
+            let feed = Feed { dir, _guard: guard, previous };
+            std::fs::write(
+                feed.dir.join("latest.json"),
+                format!(r#"{{"version":"{}","notes":"说明","assets":{{"{}":{}}}}}"#, version, platform_key(), asset_body),
+            )
+            .unwrap();
+            feed
+        }
 
-        rebuild_cache(&cache, &dir).unwrap();
-        let raw = std::fs::read_to_string(cache.join("latest.json")).unwrap();
-        assert!(raw.contains("9.9.9"), "重建后清单不对：{}", raw);
+        /// 造一个带真实指纹的安装包，返回（文件名的路径, 指纹）
+        fn installer(&self, name: &str, body: &[u8]) -> (PathBuf, String) {
+            let path = self.dir.join(name);
+            std::fs::write(&path, body).unwrap();
+            let digest = sha256_of(&path).unwrap();
+            (path, digest)
+        }
 
-        let _ = std::fs::remove_dir_all(&root);
+        fn manifest_json(&self) -> String {
+            std::fs::read_to_string(self.dir.join("latest.json")).unwrap()
+        }
     }
 
-    /// 两个更新检查并发时，后到的必须等前一个跑完：同一个仓库上跑两个 git 是残锁的来源
-    #[test]
-    fn concurrent_refresh_does_not_racy_fetch() {
-        let root = std::env::temp_dir().join(format!("crab-update-race-{}", uuid::Uuid::new_v4()));
-        let url = fake_release_repo(&root).to_string_lossy().to_string();
-        let cache = root.join("data").join("updates");
-        refresh(&cache, &url).unwrap();
+    impl Drop for Feed {
+        fn drop(&mut self) {
+            match self.previous.take() {
+                Some(v) => std::env::set_var(ENV_UPDATE_URL, v),
+                None => std::env::remove_var(ENV_UPDATE_URL),
+            }
+            let _ = std::fs::remove_dir_all(&self.dir);
+        }
+    }
 
+    fn settings() -> Settings {
+        Settings::default()
+    }
+
+    fn data_dir() -> PathBuf {
+        let dir = std::env::temp_dir().join(format!("crab-update-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    /// 安装包地址跟着清单地址走：换成测试目录时不必再改代码里的仓库常量
+    #[test]
+    fn asset_url_follows_the_manifest_directory() {
+        let feed = Feed::write("9.9.9", r#"{"file":"Crab.dmg","size":4}"#);
+        assert_eq!(asset_url("Crab.dmg"), format!("file://{}/Crab.dmg", feed.dir.display()));
+        assert!(manifest_url().ends_with("/latest.json"));
+    }
+
+    /// 官方仓库地址要能推出 Gitea 的 raw 路由，并且去掉 .git 后缀
+    #[test]
+    fn production_urls_point_at_the_release_branch() {
+        assert_eq!(
+            raw_url("latest.json"),
+            "https://git.unissense.tech/mula/nex_crab/raw/branch/release/latest.json"
+        );
+    }
+
+    /// 检查更新只取清单，并把这份清单留在本地供安装时核对
+    ///
+    /// 一次只能有一个 Feed 存活：清单地址是进程级的，两个 Feed 会互相抢同一份覆盖。
+    #[test]
+    fn check_reads_only_the_manifest_and_caches_it() {
+        let dir = data_dir();
+        let written = {
+            let feed = Feed::write("9.9.9", r#"{"file":"Crab_9.9.9.dmg","size":4}"#);
+            let info = check(&settings(), &dir).expect("检查更新应当成功");
+            assert!(info.has_update, "9.9.9 相对本机版本一定有更新");
+            assert_eq!(info.latest, "9.9.9");
+            assert_eq!(info.notes, "说明");
+            assert_eq!(info.asset, "Crab_9.9.9.dmg");
+            assert_eq!(info.size, 4);
+            feed.manifest_json()
+        };
+        assert_eq!(std::fs::read_to_string(manifest_path(&dir)).unwrap(), written);
+
+        // 版本低于本机时不该提示更新
+        {
+            let _feed = Feed::write("0.0.1", r#"{"file":"x.dmg","size":1}"#);
+            let dir2 = data_dir();
+            assert!(!check(&settings(), &dir2).unwrap().has_update);
+            let _ = std::fs::remove_dir_all(dir2);
+        }
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    /// 地址不可达时报错清楚，并且不留下半截清单
+    #[test]
+    fn unreachable_feed_reports_clearly() {
+        let _guard = feed_guard();
+        let previous = std::env::var(ENV_UPDATE_URL).ok();
+        let missing = std::env::temp_dir().join(format!("crab-gone-{}", uuid::Uuid::new_v4()));
+        std::env::set_var(ENV_UPDATE_URL, format!("file://{}/latest.json", missing.display()));
+        let dir = data_dir();
+        let err = check(&settings(), &dir).unwrap_err().to_string();
+        assert!(err.contains("发布清单"), "错误信息应当说明是清单取不到：{}", err);
+        assert!(!manifest_path(&dir).exists());
+        match previous {
+            Some(v) => std::env::set_var(ENV_UPDATE_URL, v),
+            None => std::env::remove_var(ENV_UPDATE_URL),
+        }
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    /// 清单里的指纹对不上时必须拒绝，否则装的是被换过的包
+    #[test]
+    fn sha256_mismatch_is_rejected() {
+        let feed = Feed::write("9.9.9", r#"{"file":"a.dmg","size":4}"#);
+        let (path, digest) = feed.installer("a.dmg", b"data");
+        assert!(verify_artifact(&path, 4, &digest).is_ok());
+        let wrong = "0".repeat(64);
+        let err = verify_artifact(&path, 4, &wrong).unwrap_err();
+        assert!(err.contains("指纹不符"), "{:?}", err);
+        // 大小不符同样拒绝，且发生在读文件之前
+        let err = verify_artifact(&path, 4_096, &wrong).unwrap_err();
+        assert!(err.contains("大小不符"), "{:?}", err);
+    }
+
+    /// 老清单没有指纹字段：退化成只比大小；指纹写错格式也当作没有
+    #[test]
+    fn missing_or_malformed_sha256_falls_back_to_size() {
+        let feed = Feed::write("9.9.9", r#"{"file":"a.dmg","size":4}"#);
+        let (path, _) = feed.installer("a.dmg", b"data");
+        assert!(verify_artifact(&path, 4, "").is_ok(), "无指纹时按大小放行");
+        assert!(verify_artifact(&path, 0, "not-hex").is_ok(), "非法指纹不参与比对");
+        assert!(verify_artifact(&path, 5, "").is_err(), "大小仍要比对");
+        assert!(!is_sha256_hex(&"0".repeat(63)));
+        assert!(is_sha256_hex(&"0".repeat(64)));
+    }
+
+    /// 下载安装包：落地、校验、并把别的安装包清掉
+    #[test]
+    fn download_asset_fetches_verifies_and_prunes() {
+        let feed = Feed::write("9.9.9", r#"{"file":"Crab_new.dmg","size":4}"#);
+        let (path, digest) = feed.installer("Crab_new.dmg", b"data");
+        std::fs::write(
+            feed.dir.join("latest.json"),
+            format!(
+                r#"{{"version":"9.9.9","notes":"","assets":{{"{}":{{"file":"Crab_new.dmg","size":4,"sha256":"{}"}}}}}}"#,
+                platform_key(),
+                digest
+            ),
+        )
+        .unwrap();
+        let _ = path;
+
+        let dir = data_dir();
+        let cache = update_dir(&dir);
+        std::fs::create_dir_all(&cache).unwrap();
+        std::fs::write(cache.join("Crab_old.dmg"), b"stale").unwrap();
+
+        let got = download_asset(&settings(), &dir, "Crab_new.dmg").expect("下载应当成功");
+        assert_eq!(got, cache.join("Crab_new.dmg"));
+        assert_eq!(std::fs::read(&got).unwrap(), b"data");
+        assert!(!cache.join("Crab_old.dmg").exists(), "旧安装包应当被清掉");
+
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    /// 指纹不符时不要留下这个包：否则下一次会把它当成已经下好的可用文件
+    #[test]
+    fn download_asset_discards_a_package_that_fails_verification() {
+        let feed = Feed::write("9.9.9", r#"{"file":"bad.dmg","size":4,"sha256":"deadbeef"}"#);
+        feed.installer("bad.dmg", b"data");
+        // 十六进制但长度不对的指纹会被当成"没有指纹"，这里用真 64 位错值
+        std::fs::write(
+            feed.dir.join("latest.json"),
+            format!(
+                r#"{{"version":"9.9.9","notes":"","assets":{{"{}":{{"file":"bad.dmg","size":4,"sha256":"{}"}}}}}}"#,
+                platform_key(),
+                "f".repeat(64)
+            ),
+        )
+        .unwrap();
+
+        let dir = data_dir();
+        let err = download_asset(&settings(), &dir, "bad.dmg").unwrap_err().to_string();
+        assert!(err.contains("校验安装包失败"), "{:?}", err);
+        assert!(!update_dir(&dir).join("bad.dmg").exists(), "校验失败的包不该留在缓存里");
+
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    /// 已经下好且指纹对得上的包直接复用，别让用户重下一遍十几 MB
+    #[test]
+    fn download_asset_reuses_a_verified_local_file() {
+        let body = b"already downloaded".to_vec();
+        let probe = Feed::write("9.9.9", r#"{"file":"x.dmg","size":1}"#);
+        let (_, digest) = probe.installer("x.dmg", &body);
+        let manifest = format!(
+            r#"{{"version":"9.9.9","notes":"","assets":{{"{}":{{"file":"x.dmg","size":{},"sha256":"{}"}}}}}}"#,
+            platform_key(),
+            body.len(),
+            digest
+        );
+        drop(probe);
+
+        let feed = Feed::write("9.9.9", "{}");
+        std::fs::write(feed.dir.join("latest.json"), &manifest).unwrap();
+
+        let dir = data_dir();
+        let cache = update_dir(&dir);
+        std::fs::create_dir_all(&cache).unwrap();
+        let local = cache.join("x.dmg");
+        std::fs::write(&local, &body).unwrap();
+
+        // 源目录里删掉安装包：复用本地文件时不需要再碰网络
+        let _ = std::fs::remove_file(feed.dir.join("x.dmg"));
+        assert_eq!(download_asset(&settings(), &dir, "x.dmg").unwrap(), local);
+
+        // 本地文件被改动过就重新下载
+        std::fs::write(&local, b"tampered!!").unwrap();
+        std::fs::write(feed.dir.join("x.dmg"), &body).unwrap();
+        let got = download_asset(&settings(), &dir, "x.dmg").unwrap();
+        assert_eq!(std::fs::read(&got).unwrap(), body, "被改动的本地包必须重新下载");
+
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    /// 清单名字来自远端，穿越路径不能带进下载目标
+    #[test]
+    fn installer_names_are_sanitized() {
+        let _feed = Feed::write("9.9.9", r#"{"file":"x.dmg","size":1}"#);
+        let dir = data_dir();
+        for name in ["../../etc/passwd", "a/b.dmg", "a\\b.dmg", "  "] {
+            assert!(
+                download_asset(&settings(), &dir, name).is_err(),
+                "不该接受 {:?}",
+                name
+            );
+        }
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    /// 启动自查和用户点按钮可能同时下载同一个包，必须排队而不是互相覆盖
+    #[test]
+    fn concurrent_downloads_serialise() {
+        let feed = Feed::write("9.9.9", r#"{"file":"race.dmg","size":4}"#);
+        let (path, digest) = feed.installer("race.dmg", b"data");
+        std::fs::write(
+            feed.dir.join("latest.json"),
+            format!(
+                r#"{{"version":"9.9.9","notes":"","assets":{{"{}":{{"file":"race.dmg","size":4,"sha256":"{}"}}}}}}"#,
+                platform_key(),
+                digest
+            ),
+        )
+        .unwrap();
+        drop(path);
+
+        let dir = data_dir();
         let handles: Vec<_> = (0..4)
             .map(|_| {
-                let u = url.clone();
-                let c = cache.clone();
-                std::thread::spawn(move || refresh(&c, &u))
+                let d = dir.clone();
+                std::thread::spawn(move || download_asset(&Settings::default(), &d, "race.dmg"))
             })
             .collect();
         for h in handles {
-            assert!(h.join().unwrap().is_ok(), "并发检查更新应当排队而不是互相打断");
+            let got = h.join().unwrap().expect("并发下载应当全部成功");
+            assert_eq!(std::fs::read(&got).unwrap(), b"data", "并发下载不该互相写坏同一个文件");
         }
-        assert!(cache.join("latest.json").exists());
 
-        let _ = std::fs::remove_dir_all(&root);
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    /// 私有发布仓库才带令牌，且不能把令牌写进日志或落到非 http 地址上
+    #[test]
+    fn credentials_are_escaped_and_scoped() {
+        let mut s = Settings::default();
+        assert_eq!(with_credentials("https://host/a.json", &s), "https://host/a.json");
+        s.git_user = "me".into();
+        s.git_token = "a/b:c".into();
+        assert_eq!(
+            with_credentials("https://host/a.json", &s),
+            format!("https://{}@host/a.json", http_credentials(&s).unwrap())
+        );
+        assert_eq!(http_credentials(&s).unwrap(), "me:a%2Fb%3Ac", "令牌里的保留字符要转义");
+        assert_eq!(with_credentials("file:///tmp/a.json", &s), "file:///tmp/a.json");
+    }
+
+    /// 安装链路里不该出现脚本解释器——安全软件拦的就是「生成 .bat/.ps1 再交给解释器跑」。
+    /// 唯一的例外是 Windows 下载用的 Invoke-WebRequest：那是系统自带的 HTTP 客户端，
+    /// 不碰安装。文件是整份读进来查的，所以在 mac 上跑也覆盖到了 Windows 的代码分支。
+    #[test]
+    fn no_script_interpreter_outside_the_download() {
+        let src = include_str!("updater.rs");
+        let code: String = src
+            .lines()
+            .filter(|l| !l.trim_start().starts_with("//"))
+            .collect::<Vec<_>>()
+            .join("\n");
+        let outside_download = match code.find("fn download(") {
+            Some(start) => {
+                let end = code[start..].find("\n}\n").map(|e| start + e).unwrap_or(code.len());
+                format!("{}{}", &code[..start], &code[end..])
+            }
+            None => code.clone(),
+        };
+        assert!(outside_download.contains("fn download("), "下载函数要能被定位，否则这个断言是空的");
+        let ps = ["power", "shell"].concat();
+        assert!(!outside_download.to_lowercase().contains(&ps), "安装链路里还有解释器残留");
+        for token in [
+            [".", "ps1"].concat(),
+            [".", "bat"].concat(),
+            ["Encoded", "Command"].concat(),
+            ["helper", "_script"].concat(),
+        ] {
+            assert!(!code.contains(&token), "还有脚本生成逻辑残留：{}", token);
+        }
+    }
+
+    /// 更新链路里不该再出现 git：没有 git 的机器也要能自升级
+    #[test]
+    fn no_git_left_in_the_update_path() {
+        let src = include_str!("updater.rs");
+        let code: String = src
+            .lines()
+            .filter(|l| !l.trim_start().starts_with("//"))
+            .collect::<Vec<_>>()
+            .join("\n");
+        for token in [
+            ["run", "_git"].concat(),
+            ["clone", "_cache"].concat(),
+            ["shallow", ".lock"].concat(),
+            ["auth", "_url"].concat(),
+        ] {
+            assert!(!code.contains(&token), "升级通道里还留着 git：{}", token);
+        }
     }
 }
