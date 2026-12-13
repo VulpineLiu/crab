@@ -441,6 +441,20 @@ fn stage_helper(data_dir: &Path) -> Result<PathBuf> {
     Err(anyhow!("无法准备升级助手"))
 }
 
+/// 清掉老版本留下的 git 工作区：`.git` 里是整条 release 分支的历史（本机实测 126 MB），
+/// README.md 也是那个工作区带下来的。换成 HTTP 通道之后它们都是纯垃圾，
+/// 白占磁盘又没人会去清，所以启动时顺手删一次（不存在时什么都不做）。
+pub fn cleanup_legacy_cache(data_dir: &Path) {
+    let dir = update_dir(data_dir);
+    for name in [".git", "README.md"] {
+        let path = dir.join(name);
+        let result = if path.is_dir() { std::fs::remove_dir_all(&path) } else { std::fs::remove_file(&path) };
+        if result.is_ok() {
+            log_update(data_dir, &format!("清理升级缓存里遗留的 {}", name));
+        }
+    }
+}
+
 /// 启动时清掉上一轮留下的助手副本（正在运行的那个删不掉，忽略即可）
 pub fn cleanup_helpers(data_dir: &Path) {
     let Ok(entries) = std::fs::read_dir(data_dir) else { return };
@@ -1574,5 +1588,51 @@ mod http_tests {
         ] {
             assert!(!code.contains(&token), "升级通道里还留着 git：{}", token);
         }
+    }
+    /// 老通道留下的 git 工作区要在启动时清掉，但别误删还在用的安装包与清单
+    #[test]
+    fn legacy_git_cache_is_cleaned_up() {
+        let dir = data_dir();
+        let cache = update_dir(&dir);
+        std::fs::create_dir_all(cache.join(".git").join("objects")).unwrap();
+        std::fs::write(cache.join(".git").join("config"), b"[core]").unwrap();
+        std::fs::write(cache.join("README.md"), b"release branch").unwrap();
+        std::fs::write(cache.join("Crab_1.2.3.dmg"), b"keep me").unwrap();
+
+        cleanup_legacy_cache(&dir);
+        assert!(!cache.join(".git").exists(), "整条分支的历史该被清掉");
+        assert!(!cache.join("README.md").exists(), "工作区带下来的 README 也该清掉");
+        assert_eq!(std::fs::read(cache.join("Crab_1.2.3.dmg")).unwrap(), b"keep me");
+
+        // 没有遗留物时重复调用不该出错，也不该动更新目录
+        cleanup_legacy_cache(&dir);
+        assert!(cache.join("Crab_1.2.3.dmg").exists());
+        // 目录压根不存在（从没检查过更新）时同样安静
+        cleanup_legacy_cache(&dir.join("never-used"));
+
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    /// 发布后拿生产地址真跑一次：raw 路由是对的、清单读得到、
+    /// 当前平台的包下得下来且指纹对得上。
+    ///
+    /// 整套用例里只有这条要真网络、还要搬十几 MB，所以默认不参与 `cargo test`：
+    /// `cargo test --lib updater::http_tests::live_feed_smoke -- --ignored --nocapture`
+    /// 其余覆盖都用 file:// 指向本地目录，走的是同一条代码路径。
+    #[test]
+    #[ignore = "要联网并下载整个安装包；发布后手动跑一次"]
+    fn live_feed_smoke() {
+        let _guard = feed_guard();
+        let previous = std::env::var(ENV_UPDATE_URL).ok();
+        std::env::remove_var(ENV_UPDATE_URL);
+        let dir = data_dir();
+        let info = check(&settings(), &dir).expect("生产 latest.json 要能读到");
+        println!("current={} latest={} asset={} size={}", info.current, info.latest, info.asset, info.size);
+        assert!(!info.asset.is_empty(), "生产清单要给出当前平台的安装包");
+        assert!(info.size > 1_000_000, "清单里的安装包大小没解析出来：{}", info.size);
+        let path = download_asset(&settings(), &dir, &info.asset).expect("生产安装包要能下载并通过校验");
+        println!("downloaded {} bytes", std::fs::metadata(&path).unwrap().len());
+        let _ = std::fs::remove_dir_all(dir);
+        match previous { Some(v) => std::env::set_var(ENV_UPDATE_URL, v), None => std::env::remove_var(ENV_UPDATE_URL) }
     }
 }
