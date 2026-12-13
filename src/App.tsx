@@ -4,7 +4,7 @@ import { Sidebar } from '@/components/Sidebar'
 import { NoteList } from '@/components/NoteList'
 import { Editor } from '@/components/Editor'
 import { SettingsDialog } from '@/components/SettingsDialog'
-import { I18nProvider, useI18n, type Lang } from '@/lib/i18n'
+import { I18nProvider, syncErrorText, useI18n, type Lang } from '@/lib/i18n'
 import { setAssetRoot } from '@/lib/assets'
 import { commands, type Heading, type Note, type NoteCounts, type NoteFilter, type Settings, type SyncStatus, type Tag, type UpdateInfo } from '@/lib/api'
 import { extractTags, mergeTags, stripTag } from '@/lib/tags'
@@ -153,7 +153,7 @@ function Workspace({ onLanguageChange }: { onLanguageChange: (lang: Lang) => voi
       await Promise.all([refreshNotes(), reloadCurrentNote()])
       setTags(await commands.listTags())
       setSettings(await commands.getSettings())
-      if (showToast) notify(result.error ? t('toast.syncFailed', { error: result.error }) : t('toast.synced'))
+      if (showToast) notify(result.error ? t('toast.syncFailed', { error: syncErrorText(result.error, t) }) : t('toast.synced'))
     } catch (e) {
       if (showToast) notify(t('toast.syncFailed', { error: String(e) }))
     } finally {

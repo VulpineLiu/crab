@@ -78,14 +78,18 @@ Gatekeeper 仍然会拦一次：首次打开用右键 →「打开」，或 `xat
 
 ## 应用图标
 
-图标为原创设计：圆角暖橙底 + 奶白色小螃蟹，视觉语言参考本机 Squid 的扁平圆润风格，但不复制其标识。源文件在 `scripts/icon/crab.svg`，修改后重新生成：
+图标为原创设计：圆角暖橙底 + 奶白色小螃蟹。源文件只有 `scripts/icon/crab.svg` 一份，改完直接重新生成全套：
 
 ```bash
-"/c/Program Files/Google/Chrome/Application/chrome.exe" --headless --default-background-color=00000000 \
-  --window-size=1024,1024 --screenshot=.tmp/crab-icon.png \
-  "file:///<项目路径>/scripts/icon/index.html"
-npx tauri icon .tmp/crab-icon.png
+npx tauri icon -o src-tauri/icons scripts/icon/crab.svg
 ```
+
+`tauri icon` 自带 SVG 栅格化，不需要本机装 Chrome / rsvg。两条尺寸约定：
+
+- **画布 1024，图块 820**（留白 20%）。macOS 的 Dock 靠留白决定图标的视觉大小，
+  画满一圈就会比旁边的应用大一截。这个比例与 nex_shift 的 `TILE = 820` 对齐。
+- **底色 `#FF6B35` 平涂**，不用渐变。同样与 shift 的 `TILE_INK` 一致：
+  分层渐变会让两个产品看起来不像一家的。
 
 ## Git 同步设置
 
@@ -93,9 +97,15 @@ npx tauri icon .tmp/crab-icon.png
 2. 打开 Crab → 设置 → 填写仓库地址与分支（默认 `main`）。
 3. 点击「立即同步」。
 
+Crab 自己不内置 git，同步与应用内升级都调用系统里的 git。检测不到时设置页会给出
+「安装 Git」按钮：macOS 走 Homebrew，Windows 走 winget（免管理员优先，实在需要才弹一次 UAC）。
+装完立刻复验并接着同步，状态卡上会显示用的是哪一份 git 及版本号——Apple 自带、Homebrew、
+Git for Windows 三者行为确有差异，排查同步问题时这是第一个要看的信息。
+本机没有 Homebrew / winget 时按不动按钮，给的是对应的手动安装指引。
+
 标签是笔记的独立元数据（存在 frontmatter 的 `crab_tags` 里），在编辑器的标签栏增删不会改动正文；
-正文里手写 `#标签` 也仍然会被识别。左侧栏标签区的 `+` 可以新建标签，悬停标签会出现重命名 / 删除按钮，
-重命名会同步更新所有引用该标签的笔记，删除只摘掉标签、不删笔记。
+正文里手写 `#标签` 也仍然会被识别。左侧栏标签区平时只摆一个管理开关，点开才会出现新建 `+` 与
+重命名 / 删除入口（同时隐藏计数）；重命名会同步更新所有引用该标签的笔记，删除只摘掉标签、不删笔记。
 
 ### 图片
 
@@ -172,7 +182,7 @@ Windows 只发 NSIS 的 `setup.exe`（`bundle.targets` 里已去掉 msi），安
 
 | 快捷键 | 功能 |
 | --- | --- |
-| `⌘/Ctrl + N` | 新建笔记 |
+| `⌘/Ctrl + N` | 编写（新建笔记） |
 | `⌘/Ctrl + F` | 搜索 |
 | `⌘/Ctrl + S` | 立即同步 |
 

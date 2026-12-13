@@ -1,9 +1,5 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 1024 1024">
   <defs>
-    <linearGradient id="bg" x1="0" y1="0" x2="0.35" y2="1">
-      <stop offset="0" stop-color="#EE6A3E"/>
-      <stop offset="1" stop-color="#DE4F27"/>
-    </linearGradient>
     <linearGradient id="shell" x1="0" y1="0" x2="0.2" y2="1">
       <stop offset="0" stop-color="#FFF9EC"/>
       <stop offset="1" stop-color="#F6EBD6"/>
@@ -26,7 +22,10 @@
     </mask>
   </defs>
 
-  <rect x="36" y="36" width="952" height="952" rx="226" fill="url(#bg)"/>
+  <!-- 留白对齐 shift：1024 画布上放 820 的圆角方块（原先是 952，占 93%）。
+       macOS 的 Dock 用留白决定图标的视觉大小，画满一圈就会比旁边的应用大一截。 -->
+  <g transform="translate(512 512) scale(0.8613445) translate(-512 -512)">
+  <rect x="36" y="36" width="952" height="952" rx="226" fill="#FF6B35"/>
 
   <!-- 整体上移，让螃蟹在方形画布里视觉居中 -->
   <g transform="translate(0,-92)">
@@ -64,5 +63,6 @@
   <!-- 腮红 -->
   <ellipse cx="402" cy="572" rx="23" ry="13" fill="#F3B79E" opacity="0.7"/>
   <ellipse cx="622" cy="572" rx="23" ry="13" fill="#F3B79E" opacity="0.7"/>
+  </g>
   </g>
 </svg>

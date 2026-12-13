@@ -4,7 +4,7 @@ export type Lang = 'zh' | 'en'
 
 const zh = {
   'app.tagline': '纸上的想法，不会丢',
-  'app.newNote': '新建笔记',
+  'app.newNote': '编写',
   'app.untitled': '无标题笔记',
   'app.blankNote': '空白笔记',
   'app.selectNote': '选择一篇笔记，或者新建一篇。',
@@ -130,6 +130,20 @@ const zh = {
   'settings.newVersion': '新版本 v{version}',
   'settings.noNotes': '这个版本没有填写更新说明。',
   'settings.cancel': '取消',
+  'settings.gitReady': 'Git 已就绪：{version}',
+  'settings.gitReadyPath': '使用 {path}',
+  'settings.gitMissing': '未检测到 Git，同步与升级需要它',
+  'settings.gitInstall': '安装 Git',
+  'settings.gitInstalling': '正在安装 Git…',
+  'settings.gitInstallingHint': '可能要几分钟，别关掉设置',
+  'settings.gitRetry': '重新检测',
+  'settings.gitNeedsHomebrew': '自动安装需要 Homebrew。先装好 Homebrew（brew.sh）再回来点一次。',
+  'settings.gitNeedsWinget': '这台机上的 winget 不可用。请到 git-scm.com 手动安装 Git for Windows，或先更新「应用安装程序」。',
+  'settings.gitElevationDeclined': '安装需要管理员权限，刚才被取消了。再点一次并在弹窗上选「是」。',
+  'settings.gitMissingBinary': '安装说成功了，但还是找不到 git。请重启 Crab 再试。',
+  'settings.gitFailed': '安装失败：{error}',
+  'settings.gitTimeout': '安装没有回应，可能还在后台跑。装完后再点「重新检测」。',
+  'settings.gitSaved': 'Git 已就绪',
   'settings.save': '保存',
   'settings.saving': '保存中…',
 
@@ -141,6 +155,8 @@ const zh = {
   'toast.created': '已创建新笔记',
   'toast.synced': '同步完成',
   'toast.syncFailed': '同步失败：{error}',
+  'sync.noRepo': '请先在设置里填写 Git 仓库地址',
+  'sync.gitMissing': '未检测到可用的 Git，请到设置里点「安装 Git」',
   'toast.settingsSaved': '设置已保存',
   'toast.trashed': '已移入废纸篓',
   'toast.purged': '已彻底删除',
@@ -161,7 +177,7 @@ export type TKey = keyof typeof zh
 
 const en: Record<TKey, string> = {
   'app.tagline': 'Ideas on paper, never lost',
-  'app.newNote': 'New note',
+  'app.newNote': 'Compose',
   'app.untitled': 'Untitled note',
   'app.blankNote': 'Empty note',
   'app.selectNote': 'Pick a note, or create a new one.',
@@ -287,6 +303,20 @@ const en: Record<TKey, string> = {
   'settings.newVersion': 'New version v{version}',
   'settings.noNotes': 'No release notes for this version.',
   'settings.cancel': 'Cancel',
+  'settings.gitReady': 'Git ready: {version}',
+  'settings.gitReadyPath': 'Using {path}',
+  'settings.gitMissing': 'No Git found. Sync and updates need it',
+  'settings.gitInstall': 'Install Git',
+  'settings.gitInstalling': 'Installing Git…',
+  'settings.gitInstallingHint': 'This can take a few minutes — keep settings open',
+  'settings.gitRetry': 'Check again',
+  'settings.gitNeedsHomebrew': 'Auto-install needs Homebrew. Install it from brew.sh, then press this button again.',
+  'settings.gitNeedsWinget': 'winget is unavailable here. Install Git for Windows from git-scm.com, or update App Installer first.',
+  'settings.gitElevationDeclined': 'Installing needs administrator rights, and the prompt was cancelled. Press again and choose Yes.',
+  'settings.gitMissingBinary': 'The installer reported success but Git is still missing. Restart Crab and try again.',
+  'settings.gitFailed': 'Install failed: {error}',
+  'settings.gitTimeout': 'The installer never answered and may still be running. Press “Check again” once it finishes.',
+  'settings.gitSaved': 'Git is ready',
   'settings.save': 'Save',
   'settings.saving': 'Saving…',
 
@@ -298,6 +328,8 @@ const en: Record<TKey, string> = {
   'toast.created': 'Note created',
   'toast.synced': 'Sync complete',
   'toast.syncFailed': 'Sync failed: {error}',
+  'sync.noRepo': 'Set a Git repository in Settings first',
+  'sync.gitMissing': 'No usable Git found — open Settings and press "Install Git"',
   'toast.settingsSaved': 'Settings saved',
   'toast.trashed': 'Moved to trash',
   'toast.purged': 'Deleted permanently',
@@ -348,3 +380,19 @@ export function I18nProvider({ lang, children }: { lang: Lang; children: ReactNo
 }
 
 export const useI18n = () => useContext(I18nContext)
+
+/**
+ * 把同步错误翻成人话。
+ *
+ * 后端只在自己掌握的两件事上报码（crab: 前缀）；其余一律是 git 的原话，
+ * 排查同步问题要看的就是那份原文，翻成一句「失败了」反而没用了。
+ * 三个地方都会渲染同一条错误（侧栏、设置、提示条），所以映射只写在这一处。
+ */
+export function syncErrorText(
+  error: string,
+  t: (key: TKey, vars?: Record<string, string | number>) => string,
+): string {
+  if (error === 'crab:no-repo') return t('sync.noRepo')
+  if (error === 'crab:git-missing') return t('sync.gitMissing')
+  return error
+}

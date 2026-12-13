@@ -1,6 +1,7 @@
 mod chrome;
 mod commands;
 mod db;
+mod gitsetup;
 mod markdown;
 mod models;
 mod sync;
@@ -88,6 +89,8 @@ pub fn run() {
             commands::assets_root,
             commands::save_image,
             commands::image_data,
+            commands::git_status,
+            commands::install_git,
             commands::app_version,
             commands::check_update,
             commands::install_update,

@@ -2,7 +2,7 @@ import { useState } from 'react'
 import { Button } from '@/components/ui/button'
 import { Icon } from '@/components/ui/icon'
 import type { NoteCounts, NoteFilter, SyncStatus, Tag } from '@/lib/api'
-import { useI18n } from '@/lib/i18n'
+import { syncErrorText, useI18n } from '@/lib/i18n'
 import { isImeKeyEvent } from '@/lib/ime'
 
 interface Props {
@@ -212,7 +212,7 @@ export function Sidebar({ filter, onFilter, tags, counts, sync, syncing, version
               ? t('nav.sync.lastAt', { time: new Date(sync.last_sync).toLocaleString(locale, { hour: '2-digit', minute: '2-digit', month: 'numeric', day: 'numeric' }) })
               : t('nav.sync.linkHint')}
           </div>
-          {sync.error && <div style={{ color: 'var(--ll-red)' }}>{sync.error}</div>}
+          {sync.error && <div style={{ color: 'var(--ll-red)' }}>{syncErrorText(sync.error, t)}</div>}
           <div style={{ display: 'flex', gap: 6, marginTop: 8 }}>
             <Button size="xs" variant="outline" onClick={onSync} disabled={syncing}>
               <Icon name="rotate-cw" size={12} className={syncing ? 'spin' : undefined} /> {syncing ? t('nav.sync.running') : t('nav.sync.now')}

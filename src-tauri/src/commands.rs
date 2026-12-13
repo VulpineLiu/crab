@@ -449,6 +449,20 @@ fn html_escape(s: &str) -> String {
     s.replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;").replace('"', "&quot;")
 }
 
+/// git 环境现状：路径、版本、缺失时该走哪个安装通道。设置页用它决定要不要给按钮
+#[tauri::command]
+pub fn git_status() -> crate::gitsetup::GitStatus {
+    crate::gitsetup::status()
+}
+
+/// 装上 git（mac 走 Homebrew，Windows 走 winget）。
+/// 阻塞几分钟是意料之中的，所以标记成 async：Tauri 会把它丢到工作线程，界面不卡
+#[tauri::command(async)]
+pub fn install_git(state: State<'_, AppState>) -> Result<crate::gitsetup::GitStatus, String> {
+    crate::gitsetup::install(&state.data_dir)?;
+    Ok(crate::gitsetup::status())
+}
+
 #[tauri::command]
 pub fn app_version() -> String {
     crate::updater::current_version()

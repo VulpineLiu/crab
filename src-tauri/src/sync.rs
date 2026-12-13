@@ -50,6 +50,25 @@ fn log_line(line: &str) {
     }
 }
 
+/// macOS 的 `/usr/bin/git` 是个转发器：命令行开发者工具没装时，只要 exec 它，
+/// macOS 就会弹出「安装命令行开发者工具」的系统对话框。探测阶段不该出声——
+/// 用户只是打开了一次设置页，凭什么弹一个要他装几百 MB 东西的框。
+/// 所以先用 xcode-select 问一句，没装就别碰那个转发器。
+#[cfg(target_os = "macos")]
+fn apple_git_shim_usable() -> bool {
+    if let Some(dir) = std::env::var_os("DEVELOPER_DIR") {
+        return Path::new(&dir).join("usr/bin/git").is_file();
+    }
+    matches!(Command::new("xcode-select").arg("-p").output(), Ok(out) if out.status.success())
+}
+
+// 唯一的调用点在 git_candidates 里 `#[cfg(not(target_os = "windows"))]` 那个分支上，
+// 所以 Windows 上连这个函数都不需要存在
+#[cfg(not(any(target_os = "macos", target_os = "windows")))]
+fn apple_git_shim_usable() -> bool {
+    true
+}
+
 /// 依次尝试的候选 git 路径：先看标准安装目录（最可靠），最后才回退到 PATH。
 fn git_candidates() -> Vec<String> {
     let mut list: Vec<String> = Vec::new();
@@ -71,7 +90,10 @@ fn git_candidates() -> Vec<String> {
     }
     #[cfg(not(target_os = "windows"))]
     {
-        list.push("/usr/bin/git".to_string());
+        // 系统/CLT 那份放最前，但只在它真的可用时，否则一探测就弹系统对话框
+        if apple_git_shim_usable() {
+            list.push("/usr/bin/git".to_string());
+        }
         list.push("/usr/local/bin/git".to_string());
         list.push("/opt/homebrew/bin/git".to_string());
     }
@@ -82,23 +104,26 @@ fn git_candidates() -> Vec<String> {
 static GIT_CACHE: std::sync::Mutex<Option<String>> = std::sync::Mutex::new(None);
 
 /// 丢弃缓存的 git 路径，下次调用重新探测
-fn forget_git() {
+pub(crate) fn forget_git() {
     if let Ok(mut guard) = GIT_CACHE.lock() { *guard = None; }
 }
 
 /// 解析可用的 git：缓存命中的路径每次都会复验，失效时重新解析（自愈）。
-fn git_program() -> String {
+/// 找不到就是 None，调用方据此给出「装一个 git」的入口。
+pub(crate) fn resolve_git() -> Option<String> {
     if let Ok(guard) = GIT_CACHE.lock() {
         if let Some(p) = guard.as_ref() {
-            if probe_git(p) { return p.clone(); }
+            if probe_git(p) { return Some(p.clone()); }
         }
     }
-    let mut found = String::from("git");
-    for c in git_candidates() {
-        if probe_git(&c) { found = c; break; }
-    }
-    if let Ok(mut guard) = GIT_CACHE.lock() { *guard = Some(found.clone()); }
+    let found = git_candidates().into_iter().find(|c| probe_git(c));
+    if let Ok(mut guard) = GIT_CACHE.lock() { *guard = found.clone(); }
     found
+}
+
+fn git_program() -> String {
+    // 兜底给一个 "git"：真不可用时 run_git 照旧失败，并带上 git 自己的报错
+    resolve_git().unwrap_or_else(|| "git".to_string())
 }
 
 fn spawn_git(program: &str, dir: Option<&Path>, args: &[&str]) -> Result<std::process::Output> {
@@ -630,13 +655,15 @@ fn merge_with_remote(dir: &Path, branch: &str) -> Result<()> {
 /// 遇到对端并发推送时最多重试 3 轮。
 pub fn sync_now(db: &Db, settings: &Settings, data_dir: &Path) -> Result<SyncStatus> {
     let mut state = status(db, settings)?;
+    // 这两句只报码：提示得跟着界面语言走，而 git 自己的报错（下面那些）是用户
+    // 排查时要看的原文，两种东西不能混在一层里。前端认不出的码原样显示。
     if settings.repo_url.trim().is_empty() {
-        state.error = Some("请先在设置中指定 Git 仓库".into());
+        state.error = Some("crab:no-repo".into());
         return Ok(state);
     }
     // 用一次真实的 git 调用确认环境可用（内部带重试与重新解析），避免误报「没有 git」
     if run_git(None, &["--version"]).is_err() {
-        state.error = Some("未检测到可用的 Git，请先安装 Git for Windows（git-scm.com）后重试".into());
+        state.error = Some("crab:git-missing".into());
         return Ok(state);
     }
     state.running = true;

@@ -5,9 +5,9 @@ import { Switch } from '@/components/ui/switch'
 import {
   Dialog, DialogBody, DialogContent, DialogFooter, DialogHeader, DialogTitle,
 } from '@/components/ui/dialog'
-import { commands, type Settings, type SyncStatus, type UpdateInfo } from '@/lib/api'
+import { commands, type GitStatus, type Settings, type SyncStatus, type UpdateInfo } from '@/lib/api'
 import { ReleaseNotes } from '@/components/ReleaseNotes'
-import { useI18n, type Lang } from '@/lib/i18n'
+import { syncErrorText, useI18n, type Lang, type TKey } from '@/lib/i18n'
 
 interface Props {
   open: boolean
@@ -31,6 +31,9 @@ export function SettingsDialog({ open, onOpenChange, settings, version, onSave, 
   const [saving, setSaving] = useState(false)
   const [updateError, setUpdateError] = useState('')
   const [installing, setInstalling] = useState(false)
+  const [git, setGit] = useState<GitStatus | null>(null)
+  const [gitInstalling, setGitInstalling] = useState(false)
+  const [gitError, setGitError] = useState('')
 
   // 对话框是程序化打开的（侧栏按钮），Radix 不会触发 onOpenChange，
   // 所以必须在 open 变 true 时主动把草稿对齐到最新设置；
@@ -42,6 +45,8 @@ export function SettingsDialog({ open, onOpenChange, settings, version, onSave, 
     if (!open) return
     setDraft(latest.current)
     setUpdateError('')
+    setGitError('')
+    checkGit()
   }, [open])
 
   // 更新说明排在设置最底下，从首页提示点进来时直接滚过去，省得用户自己找
@@ -69,6 +74,20 @@ export function SettingsDialog({ open, onOpenChange, settings, version, onSave, 
       setUpdateError(String(e))
       setInstalling(false)
     }
+  }
+
+  const checkGit = () => void commands.gitStatus().then(setGit).catch(() => setGit(null))
+
+  const installGit = async () => {
+    setGitInstalling(true)
+    setGitError('')
+    try {
+      setGit(await commands.installGit())
+    } catch (e) {
+      setGitError(gitInstallMessage(String(e), t))
+      // 失败也要复验一次：安装器可能已经把事情办成了，只是回报的方式我们没认出来
+      void commands.gitStatus().then(setGit).catch(() => {})
+    } finally { setGitInstalling(false) }
   }
 
   const openDialog = (v: boolean) => {
@@ -169,10 +188,37 @@ export function SettingsDialog({ open, onOpenChange, settings, version, onSave, 
             </div>
 
             <div style={{ border: '1.5px dashed var(--ll-pencil-mark)', borderRadius: '8px 13px 9px 12px', padding: 10, fontSize: 12 }}>
+              {/* git 是同步与升级的地基。缺了它光说「未检测到」没用，
+                  得给一个能按的按钮，并且告诉他装的是哪一份 —— 排查时第一个要问的就是这个 */}
+              {/* 三态：探测还在路上（或本身失败）时什么都不说。
+                  以前 null 会落到「未检测到」那一支，于是每次打开设置都先闪一句红色的
+                  「未检测到 Git」；探测真失败时更是长期说假话 */}
+              {!git ? null : git.available ? (
+                <div style={{ color: 'var(--ll-ink-muted)', marginBottom: 6 }}>
+                  <div>{t('settings.gitReady', { version: git.version || '?' })}</div>
+                  {git.path && <div style={{ fontSize: 11 }}>{t('settings.gitReadyPath', { path: git.path })}</div>}
+                </div>
+              ) : (
+                <div style={{ marginBottom: 6 }}>
+                  <div style={{ color: 'var(--ll-red)' }}>{t('settings.gitMissing')}</div>
+                  <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginTop: 6 }}>
+                    {git.installer && (
+                      <Button size="xs" onClick={installGit} disabled={gitInstalling}>
+                        {gitInstalling ? t('settings.gitInstalling') : t('settings.gitInstall')}
+                      </Button>
+                    )}
+                    <Button size="xs" variant="outline" onClick={checkGit} disabled={gitInstalling}>
+                      {t('settings.gitRetry')}
+                    </Button>
+                    {gitInstalling && <span style={{ fontSize: 11, color: 'var(--ll-ink-muted)' }}>{t('settings.gitInstallingHint')}</span>}
+                  </div>
+                  {gitError && <div style={{ color: 'var(--ll-red)', marginTop: 6 }}>{gitError}</div>}
+                </div>
+              )}
               <div>{t('settings.status', { state: sync.configured ? t('settings.connected') : t('settings.unconfigured') })}</div>
               <div style={{ color: 'var(--ll-ink-muted)' }}>{sync.repo || t('settings.noRepo')}</div>
               {sync.last_sync && <div style={{ color: 'var(--ll-ink-muted)' }}>{t('settings.lastSync', { time: new Date(sync.last_sync).toLocaleString(locale) })}</div>}
-              {sync.error && <div style={{ color: 'var(--ll-red)' }}>{sync.error}</div>}
+              {sync.error && <div style={{ color: 'var(--ll-red)' }}>{syncErrorText(sync.error, t)}</div>}
               <div style={{ marginTop: 8 }}>
                 <Button size="xs" variant="outline" onClick={onSyncNow} disabled={syncing}>
                   {syncing ? t('settings.syncing') : t('settings.syncNow')}
@@ -218,4 +264,21 @@ export function SettingsDialog({ open, onOpenChange, settings, version, onSave, 
       </DialogContent>
     </Dialog>
   )
+}
+
+/**
+ * 安装失败的错误码翻成人话。
+ *
+ * Rust 侧只报码不报句子：这句提示得跟着界面语言走，而且「装成功了却仍说找不到」
+ * 这类情况必须给出能照着做的下一步（重启 Crab、再点一次），不能只甩一句「失败」。
+ */
+function gitInstallMessage(code: string, t: (key: TKey, vars?: Record<string, string | number>) => string): string {
+  if (code === 'homebrew-missing') return t('settings.gitNeedsHomebrew')
+  if (code === 'winget-missing' || code === 'winget-unavailable' || code === 'winget-launch-failed') return t('settings.gitNeedsWinget')
+  if (code === 'winget-elevation-declined') return t('settings.gitElevationDeclined')
+  if (code === 'install-missing-binary') return t('settings.gitMissingBinary')
+  if (code === 'timed-out' || code === 'winget-install-timeout') return t('settings.gitTimeout')
+  // 剩下的是安装器自己的失败（非零退出、进程起不来、日志写不了）。
+  // 原样带上码：用户截图来问的时候，不用再让他复现一次
+  return t('settings.gitFailed', { error: code })
 }

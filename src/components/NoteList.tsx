@@ -84,7 +84,11 @@ export function NoteList({ notes, filter, query, onQuery, selectedId, onSelect, 
             <div className="list-title">{query ? t('list.searchTitle') : title}</div>
           </div>
           <div className="list-actions">
-            <button className="icon-btn plain" onClick={onNew} title={t('app.newNote')}><Icon name="plus" size={15} /></button>
+            {/* 一枚孤零零的 + 看不出是干什么的，索性把文字写出来 */}
+            <button className="icon-btn plain" onClick={onNew} title={t('app.newNote')}>
+              <Icon name="plus" size={15} />
+              <span style={{ fontSize: 12 }}>{t('app.newNote')}</span>
+            </button>
             <DropdownMenu>
               <DropdownMenuTrigger asChild>
                 <button

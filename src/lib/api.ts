@@ -54,6 +54,15 @@ export interface SyncStatus {
   running: boolean
 }
 
+/** git 运行环境：路径与版本用于排查（Apple / Homebrew / Git for Windows 行为确有差异），
+ *  installer 非空表示缺 git 且这台机器有自动安装通道 */
+export interface GitStatus {
+  available: boolean
+  path: string | null
+  version: string | null
+  installer: 'homebrew' | 'winget' | ''
+}
+
 export interface UpdateInfo {
   current: string
   latest: string
@@ -370,6 +379,20 @@ function mockInvoke(cmd: string, args: any = {}): Promise<any> {
       case 'save_image': return String(args.data || '')
       case 'image_data': return String(args.path || '')
       case 'app_version': return APP_VERSION
+      // 浏览器里验收「没有 git」的界面：地址后面加 ?nogit=1
+      case 'git_status': {
+        const missing = !!new URLSearchParams(window.location.search).get('nogit')
+        return missing
+          ? { available: false, path: null, version: null, installer: 'homebrew' }
+          : { available: true, path: 'preview', version: 'preview', installer: '' }
+      }
+      case 'install_git': {
+        // 预览里装不了真东西，但要把「装完之后按钮消失」这步走通
+        const params = new URLSearchParams(window.location.search)
+        params.set('nogit', '')
+        window.history.replaceState(null, '', `${window.location.pathname}?${params.toString()}`)
+        return { available: true, path: 'preview', version: 'preview', installer: '' }
+      }
       // 浏览器里验收「发现新版本」的界面：地址后面加 ?update=1
       case 'check_update': {
         if (!new URLSearchParams(window.location.search).get('update')) {
@@ -428,6 +451,8 @@ export const commands = {
   configureSync: (config: { repo_url: string; branch: string }) => api<SyncStatus>('configure_sync', { config }),
   syncNow: () => api<SyncStatus>('sync_now'),
   appVersion: () => api<string>('app_version'),
+  gitStatus: () => api<GitStatus>('git_status'),
+  installGit: () => api<GitStatus>('install_git'),
   checkUpdate: () => api<UpdateInfo>('check_update'),
   installUpdate: (asset: string) => api<string>('install_update', { asset }),
   setWindowChrome: (theme: string) => api<null>('set_window_chrome', { theme }),
