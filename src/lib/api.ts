@@ -351,7 +351,17 @@ function mockInvoke(cmd: string, args: any = {}): Promise<any> {
       case 'reveal_path': return true
       case 'get_settings': return s.settings
       case 'update_settings': { Object.assign(s.settings, args.patch); save(); return s.settings }
-      case 'sync_status': return s.sync
+      // 与 Rust 侧同一条规则：先说没配仓库，再说没 git，两者都正常才不报错
+      case 'sync_status': {
+        const gitMissing = !!new URLSearchParams(window.location.search).get('nogit')
+        Object.assign(s.sync, {
+          configured: !!s.settings.repo_url,
+          repo: s.settings.repo_url,
+          error: !s.settings.repo_url ? 'crab:no-repo' : (gitMissing ? 'crab:git-missing' : null),
+        })
+        save()
+        return s.sync
+      }
       case 'configure_sync': {
         Object.assign(s.sync, { configured: !!args.config.repo_url, repo: args.config.repo_url, error: null })
         Object.assign(s.settings, { repo_url: args.config.repo_url, branch: args.config.branch || 'main' })

@@ -296,7 +296,9 @@ button, input, textarea { font-family: inherit; }
   display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
 
 /* 简要视图：只留标题与时间 */
-.list-actions { display: flex; align-items: center; gap: 2px; }
+/* 编写与「更多」是一组：两枚图标贴紧，中间不留一条能读出「两个东西」的缝 */
+.list-actions { display: flex; align-items: center; gap: 0; }
+.list-actions .icon-btn { min-width: 28px; padding: 0 5px; }
 .list-scroll.dense { padding: 6px; }
 .note-card.dense {
   display: flex; align-items: center; gap: 10px;

@@ -84,10 +84,9 @@ export function NoteList({ notes, filter, query, onQuery, selectedId, onSelect, 
             <div className="list-title">{query ? t('list.searchTitle') : title}</div>
           </div>
           <div className="list-actions">
-            {/* 一枚孤零零的 + 看不出是干什么的，索性把文字写出来 */}
-            <button className="icon-btn plain" onClick={onNew} title={t('app.newNote')}>
-              <Icon name="plus" size={15} />
-              <span style={{ fontSize: 12 }}>{t('app.newNote')}</span>
+            {/* 铅笔就是「编写」：文字去掉后两枚按钮挨在一起，读起来是一个动作组 */}
+            <button className="icon-btn plain" onClick={onNew} title={t('app.newNote')} aria-label={t('app.newNote')}>
+              <Icon name="pencil" size={15} />
             </button>
             <DropdownMenu>
               <DropdownMenuTrigger asChild>

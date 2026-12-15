@@ -144,7 +144,7 @@ export function Sidebar({ filter, onFilter, tags, counts, sync, syncing, version
           </button>
         </div>
 
-        <Button size="sm" onClick={onNew} className="w-full"><Icon name="plus" size={15} /> {t('app.newNote')}</Button>
+        <Button size="sm" onClick={onNew} className="w-full"><Icon name="pencil" size={15} /> {t('app.newNote')}</Button>
 
         <div className="nav-section">
           <div className="nav-title"><span>{t('nav.section.notes')}</span></div>
@@ -206,7 +206,9 @@ export function Sidebar({ filter, onFilter, tags, counts, sync, syncing, version
         </div>
 
         <div className="sync-card">
-          <div><span className={`dot ${sync.error ? 'error' : ''}`} />{sync.configured ? t('nav.sync.connected') : t('nav.sync.unconfigured')}</div>
+          {/* 标题行只说「配好了没有」：缺 git 时写「已连接」是假话，
+              而 sync.error 那行已经把原因说清楚了（与设置页同一套文案） */}
+          <div><span className={`dot ${sync.error ? 'error' : ''}`} />{sync.configured ? t('nav.sync.configured') : t('nav.sync.unconfigured')}</div>
           <div style={{ color: 'var(--ll-ink-muted)' }}>
             {sync.last_sync
               ? t('nav.sync.lastAt', { time: new Date(sync.last_sync).toLocaleString(locale, { hour: '2-digit', minute: '2-digit', month: 'numeric', day: 'numeric' }) })
@@ -214,7 +216,8 @@ export function Sidebar({ filter, onFilter, tags, counts, sync, syncing, version
           </div>
           {sync.error && <div style={{ color: 'var(--ll-red)' }}>{syncErrorText(sync.error, t)}</div>}
           <div style={{ display: 'flex', gap: 6, marginTop: 8 }}>
-            <Button size="xs" variant="outline" onClick={onSync} disabled={syncing}>
+            {/* 没配仓库或缺 git 时按了也是白按：同步必然失败，直接禁用并靠上面那行说明原因 */}
+            <Button size="xs" variant="outline" onClick={onSync} disabled={syncing || !!sync.error}>
               <Icon name="rotate-cw" size={12} className={syncing ? 'spin' : undefined} /> {syncing ? t('nav.sync.running') : t('nav.sync.now')}
             </Button>
             <Button size="xs" variant="ghost" onClick={onSettings}><Icon name="settings" size={12} /> {t('nav.settings')}</Button>
@@ -243,7 +246,7 @@ export function Sidebar({ filter, onFilter, tags, counts, sync, syncing, version
           <Icon name="panel-left-open" size={15} />
         </button>
         <button className="icon-btn plain rail-toggle" onClick={onNew} title={t('app.newNote')}>
-          <Icon name="plus" size={16} />
+          <Icon name="pencil" size={16} />
         </button>
         <div className="rail-nav">
           {NAV.map((n) => (

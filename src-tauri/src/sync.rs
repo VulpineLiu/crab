@@ -220,18 +220,30 @@ fn newer(a: &str, b: &str) -> bool {
     }
 }
 
-pub fn status(db: &Db, settings: &Settings) -> Result<SyncStatus> {
+/// 同步状态。`git_ready` 由调用方注入：探测 git 要起一个子进程，
+/// 设置页每开一次都要问一遍，界面自己问还得再走一趟命令；
+/// 由 commands 层把已经探测好的结果传进来，这里只负责拼状态。
+pub fn status(db: &Db, settings: &Settings, git_ready: bool) -> Result<SyncStatus> {
     let last = db.state_get("last_sync")?;
     let pending = match &last {
         Some(t) => db.all_notes()?.into_iter().filter(|n| newer(&n.updated_at, t)).count() as i64,
         None => db.all_notes()?.len() as i64,
+    };
+    // 缺 git 时这里也要报出来：设置页一直显示「未检测到 Git」，
+    // 底部那张卡却只看 configured，于是同一个问题两处说法不一致。
+    let error = if settings.repo_url.trim().is_empty() {
+        Some("crab:no-repo".to_string())
+    } else if !git_ready {
+        Some("crab:git-missing".to_string())
+    } else {
+        None
     };
     Ok(SyncStatus {
         configured: !settings.repo_url.trim().is_empty(),
         repo: settings.repo_url.clone(),
         last_sync: last,
         pending,
-        error: None,
+        error,
         running: false,
     })
 }
@@ -246,7 +258,7 @@ pub fn configure(db: &Db, config: &SyncConfig, data_dir: &Path) -> Result<SyncSt
     // 看着像存不上。仓库副本是同步才需要的东西，交给 sync_now 按需 clone，
     // 分支名大小写对齐（resolve_branch）也在那一步做，这里只管把设置存下来。
     let _ = data_dir;
-    status(db, &settings)
+    status(db, &settings, true)
 }
 
 /// 对 URL 的用户信息做百分号编码（令牌里常有 @ : / 等字符）
@@ -654,7 +666,8 @@ fn merge_with_remote(dir: &Path, branch: &str) -> Result<()> {
 /// 冲突处理：拉取远端、写回笔记、重新生成文件、提交、推送，
 /// 遇到对端并发推送时最多重试 3 轮。
 pub fn sync_now(db: &Db, settings: &Settings, data_dir: &Path) -> Result<SyncStatus> {
-    let mut state = status(db, settings)?;
+    // 这里先不当成「有 git」，紧接着的两段就是权威判定（真的调一次 git --version）
+    let mut state = status(db, settings, true)?;
     // 这两句只报码：提示得跟着界面语言走，而 git 自己的报错（下面那些）是用户
     // 排查时要看的原文，两种东西不能混在一层里。前端认不出的码原样显示。
     if settings.repo_url.trim().is_empty() {
@@ -712,7 +725,8 @@ pub fn sync_now(db: &Db, settings: &Settings, data_dir: &Path) -> Result<SyncSta
 
     let now = Utc::now().to_rfc3339();
     db.state_set("last_sync", &now)?;
-    let mut result = status(db, settings)?;
+    // 能跑到这里说明 git 一定可用（前面已经用它推过代码）
+    let mut result = status(db, settings, true)?;
     if result.error.is_none() { result.error = push_error; }
     if let Err(e) = std::fs::create_dir_all(data_dir.join("assets")) {
         result.error = Some(format!("附件目录创建失败：{}", e));
@@ -957,6 +971,36 @@ mod tests {
         drop(held);
         assert!(!root.join("sync.lock").exists(), "释放后要清掉锁文件");
         assert!(DirLock::acquire(&dir).is_ok(), "释放之后应当能重新拿到锁");
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    /// 同步状态要与设置页说同一件事：没填仓库、或机器上没有 git，都必须报出原因。
+    /// 以前 status() 永远返回 error: None，于是底部那张卡写着「已连接」，
+    /// 设置页却同时显示「未检测到 Git」——同一个问题两种说法。
+    ///
+    /// git 探测结果由调用方注入，所以这里不依赖真机装没装 git。
+    #[test]
+    fn status_reports_why_sync_cannot_run() {
+        let root = std::env::temp_dir().join(format!("crab-sync-status-{}", uuid::Uuid::new_v4()));
+        let data = root.join("data");
+        std::fs::create_dir_all(&data).unwrap();
+        let db = Db::open(&data.join("crab.db")).unwrap();
+        let repo = Settings { repo_url: "/tmp/some-repo.git".into(), ..Default::default() };
+
+        // 还没填仓库：先说这个，比「没有 git」更贴近用户下一步要做的事
+        let state = status(&db, &Settings::default(), true).unwrap();
+        assert!(!state.configured);
+        assert_eq!(state.error.as_deref(), Some("crab:no-repo"));
+
+        // 地址填了但没有 git：报 git-missing，不能报成配置问题
+        let state = status(&db, &repo, false).unwrap();
+        assert!(state.configured, "地址填了就算已配置");
+        assert_eq!(state.error.as_deref(), Some("crab:git-missing"));
+
+        // 两者都正常：不报错
+        let state = status(&db, &repo, true).unwrap();
+        assert!(state.error.is_none(), "环境正常时不该报错：{:?}", state.error);
+
         let _ = std::fs::remove_dir_all(&root);
     }
 }

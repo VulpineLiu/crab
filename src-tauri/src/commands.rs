@@ -106,7 +106,10 @@ pub fn update_settings(state: State<'_, AppState>, patch: Value) -> Result<Setti
 #[tauri::command(async)]
 pub fn sync_status(state: State<'_, AppState>) -> Result<SyncStatus, String> {
     let settings = state.db.settings().map_err(|e| e.to_string())?;
-    sync::status(&state.db, &settings).map_err(|e| e.to_string())
+    // git 在不在，界面两处（底部同步卡与设置页）必须说同一件事，
+    // 所以这里把真实探测结果传进去，而不是让状态里默认当成「在」
+    let git_ready = crate::gitsetup::status().available;
+    sync::status(&state.db, &settings, git_ready).map_err(|e| e.to_string())
 }
 
 #[tauri::command(async)]

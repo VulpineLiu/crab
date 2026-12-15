@@ -218,7 +218,10 @@ export function SettingsDialog({ open, onOpenChange, settings, version, onSave, 
               <div>{t('settings.status', { state: sync.configured ? t('settings.connected') : t('settings.unconfigured') })}</div>
               <div style={{ color: 'var(--ll-ink-muted)' }}>{sync.repo || t('settings.noRepo')}</div>
               {sync.last_sync && <div style={{ color: 'var(--ll-ink-muted)' }}>{t('settings.lastSync', { time: new Date(sync.last_sync).toLocaleString(locale) })}</div>}
-              {sync.error && <div style={{ color: 'var(--ll-red)' }}>{syncErrorText(sync.error, t)}</div>}
+              {/* 缺 git 时上面那张卡已经说了，别再复述一遍同样的话 */}
+              {sync.error && !(git && !git.available && sync.error === 'crab:git-missing') && (
+                <div style={{ color: 'var(--ll-red)' }}>{syncErrorText(sync.error, t)}</div>
+              )}
               <div style={{ marginTop: 8 }}>
                 <Button size="xs" variant="outline" onClick={onSyncNow} disabled={syncing}>
                   {syncing ? t('settings.syncing') : t('settings.syncNow')}
