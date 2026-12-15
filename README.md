@@ -5,6 +5,9 @@
 - 界面支持中文 / English 切换（设置 → 语言）
 - 功能规格：[docs/FEATURES.md](docs/FEATURES.md)
 - 技术架构：[docs/ARCHITECTURE.md](docs/ARCHITECTURE.md)
+- 使用帮助：[docs/USAGE.md](docs/USAGE.md)
+- 版本说明：[CHANGELOG.md](CHANGELOG.md)
+- 开源协议：[GPL-3.0](LICENSE)（Copyright © 2026 mula.liu）
 
 ## 界面预览（无需 Rust 环境）
 
@@ -218,5 +221,7 @@ scripts/                  Looseleaf 组件同步脚本、图标生成脚本
 ```
 
 ## 许可
+
+本项目以 [GPL-3.0](LICENSE) 协议开源，版权归 [mula.liu](https://github.com/VulpineLiu) 所有。
 
 Looseleaf 的组件、插画与 Kevin Sans 字体为 MIT 许可（来自 [kevintngo/looseleaf](https://github.com/kevintngo/looseleaf)）。

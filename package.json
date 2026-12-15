@@ -2,6 +2,8 @@
   "name": "crab",
   "private": true,
   "version": "0.1.16",
+  "author": "mula.liu",
+  "license": "GPL-3.0-only",
   "type": "module",
   "scripts": {
     "dev": "vite",
