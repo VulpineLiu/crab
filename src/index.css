@@ -385,8 +385,12 @@ mark { background: var(--ll-hi); color: var(--ll-ink); border-radius: 2px; }
 .md-preview code { font-family: var(--font-mono); font-size: .9em; background: var(--ll-paper-shade); padding: 2px 5px; border-radius: 3px; }
 .md-preview pre { background: var(--ll-paper-shade); border: 1.5px solid var(--ll-pencil-mark); border-radius: 8px 14px 9px 13px; padding: 14px; overflow-x: auto; }
 .md-preview pre code { background: transparent; padding: 0; }
-.md-preview table { border-collapse: collapse; width: 100%; margin: 1em 0; }
+/* 表格：GFM 分隔行写的对齐（:---: / ---:）要生效，样式层不再一律左对齐；
+   列宽按内容分配，超宽时横向滚动而不是把字挤成竖条 */
+.md-preview table { border-collapse: collapse; margin: 1em 0; max-width: 100%; display: block; overflow-x: auto; }
 .md-preview th, .md-preview td { border: 1.5px solid var(--ll-pencil-mark); padding: 6px 10px; text-align: left; }
+.md-preview th[align="center"], .md-preview td[align="center"] { text-align: center; }
+.md-preview th[align="right"], .md-preview td[align="right"] { text-align: right; }
 .md-preview th { background: var(--ll-paper-shade); }
 .md-preview input[type="checkbox"] { accent-color: var(--ll-marker); margin-right: 6px; }
 .md-preview img { max-width: 100%; border: 2px solid var(--ll-pencil-mark); border-radius: 4px 12px 5px 11px; cursor: pointer; }
@@ -441,6 +445,80 @@ mark { background: var(--ll-hi); color: var(--ll-ink); border-radius: 2px; }
 .outline-title { font-size: 10px; letter-spacing: .14em; text-transform: uppercase; color: var(--ll-ink-muted); margin-bottom: 10px; }
 .outline-item { display: block; width: 100%; text-align: left; border: 0; background: transparent; color: var(--ll-ink-soft); cursor: pointer; padding: 4px 6px; font-size: 12px; border-radius: 4px; }
 .outline-item:hover { background: var(--ll-hi); color: var(--ll-ink); }
+/* 当前小节：滚动追踪命中的大纲条目（leaf 的 active section tracking） */
+.outline-item.active { background: color-mix(in srgb, var(--ll-marker) 16%, transparent); color: var(--ll-ink); box-shadow: inset 2px 0 0 var(--ll-marker); }
+
+/* ---- 代码块：语言角标 + 行号 + 复制按钮（leaf 的代码块交互） ---- */
+.md-preview .crab-code { position: relative; margin: 1em 0; }
+.md-preview .crab-code pre { margin: 0; }
+/* 语言角标：右上角的小标签，读 hljs 已经写上的 language-* 类 */
+.md-preview .crab-code pre[data-lang]::after {
+  content: attr(data-lang);
+  position: absolute; top: 6px; right: 10px;
+  font-family: var(--font-mono); font-size: 10px; letter-spacing: .06em;
+  color: var(--ll-ink-muted); opacity: .75; pointer-events: none;
+}
+.md-preview .crab-code pre code { display: block; white-space: pre; }
+.md-preview .crab-code.has-gutter pre code { display: flex; }
+.md-preview .line-gutter {
+  flex: 0 0 auto; padding-right: 10px; margin-right: 10px;
+  border-right: 1.5px solid color-mix(in srgb, var(--ll-pencil-mark) 60%, transparent);
+  color: var(--ll-ink-muted); text-align: right; user-select: none; white-space: pre;
+}
+.md-preview .code-copy {
+  position: absolute; top: 4px; right: 8px;
+  border: 1.2px solid var(--ll-pencil-mark); border-radius: 6px 9px 7px 8px;
+  background: var(--ll-paper); color: var(--ll-ink-soft);
+  font-size: 10.5px; padding: 2px 8px; cursor: pointer;
+  opacity: 0; transition: opacity .12s ease;
+}
+.md-preview .crab-code:hover .code-copy, .md-preview .code-copy:focus-visible { opacity: 1; }
+.md-preview .code-copy:hover { background: var(--ll-hi); color: var(--ll-ink); }
+/* 有语言角标时复制按钮往左让一点，避免叠在一起 */
+.md-preview .crab-code:has(pre[data-lang]) .code-copy { right: 56px; }
+
+/* ---- Mermaid 与 LaTeX ---- */
+.md-preview .crab-mermaid-block { margin: 1em 0; text-align: center; overflow-x: auto; }
+.md-preview .crab-mermaid-block svg { max-width: 100%; height: auto; }
+.md-preview .crab-mermaid-src { white-space: pre; }
+.md-preview .crab-latex-block { margin: 1em 0; overflow-x: auto; text-align: center; }
+.md-preview .katex-display { margin: 0; }
+.md-preview .katex { font-size: 1.06em; }
+
+/* 墨夜主题：hljs 的 github 配色按白底纸调的，深色纸面上直接套会糊成一片，
+   这里把最常用的几类 token 换成暗色可读的（与 katex/mermaid 的暗色一致） */
+:root[data-theme="ink"] .md-preview .hljs-comment,
+:root[data-theme="ink"] .md-preview .hljs-quote { color: #7d8590; }
+:root[data-theme="ink"] .md-preview .hljs-keyword,
+:root[data-theme="ink"] .md-preview .hljs-selector-tag,
+:root[data-theme="ink"] .md-preview .hljs-literal,
+:root[data-theme="ink"] .md-preview .hljs-section,
+:root[data-theme="ink"] .md-preview .hljs-doctag,
+:root[data-theme="ink"] .md-preview .hljs-name { color: #ff7b72; }
+:root[data-theme="ink"] .md-preview .hljs-string,
+:root[data-theme="ink"] .md-preview .hljs-title,
+:root[data-theme="ink"] .md-preview .hljs-attr,
+:root[data-theme="ink"] .md-preview .hljs-selector-id,
+:root[data-theme="ink"] .md-preview .hljs-selector-class,
+:root[data-theme="ink"] .md-preview .hljs-regexp { color: #a5d6ff; }
+:root[data-theme="ink"] .md-preview .hljs-title.function_,
+:root[data-theme="ink"] .md-preview .hljs-selector-attr,
+:root[data-theme="ink"] .md-preview .hljs-selector-pseudo { color: #d2a8ff; }
+:root[data-theme="ink"] .md-preview .hljs-number,
+:root[data-theme="ink"] .md-preview .hljs-built_in,
+:root[data-theme="ink"] .md-preview .hljs-type,
+:root[data-theme="ink"] .md-preview .hljs-class { color: #79c0ff; }
+:root[data-theme="ink"] .md-preview .hljs-variable,
+:root[data-theme="ink"] .md-preview .hljs-template-variable,
+:root[data-theme="ink"] .md-preview .hljs-attribute { color: #ffa657; }
+:root[data-theme="ink"] .md-preview .hljs-symbol,
+:root[data-theme="ink"] .md-preview .hljs-bullet,
+:root[data-theme="ink"] .md-preview .hljs-meta,
+:root[data-theme="ink"] .md-preview .hljs-selector-attr { color: #79c0ff; }
+:root[data-theme="ink"] .md-preview .hljs-deletion { color: #ffa198; background: color-mix(in srgb, #da3633 22%, transparent); }
+:root[data-theme="ink"] .md-preview .hljs-addition { color: #7ee787; background: color-mix(in srgb, #238636 22%, transparent); }
+:root[data-theme="ink"] .md-preview .hljs-emphasis { font-style: italic; }
+:root[data-theme="ink"] .md-preview .hljs-strong { font-weight: 700; }
 
 .status-bar {
   display: flex; align-items: center; gap: 14px; padding: 6px 18px;

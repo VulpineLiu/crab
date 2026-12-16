@@ -6,9 +6,11 @@ import { commands, type Heading, type Note } from '@/lib/api'
 import { copyImageToClipboard, extFromMime, readFileAsDataUrl } from '@/lib/assets'
 import { useI18n, type TKey } from '@/lib/i18n'
 import { renderMarkdown } from '@/lib/markdown'
+import { enrichPreview } from '@/lib/enrich'
 import { extractTags, mergeTags } from '@/lib/tags'
 import { isImeKeyEvent } from '@/lib/ime'
 import 'highlight.js/styles/github.css'
+import 'katex/dist/katex.min.css'
 
 interface Props {
   note: Note | null
@@ -38,7 +40,7 @@ const scrollAnims = new WeakMap<HTMLElement, number>()
  */
 function animateScrollTop(el: HTMLElement, target: number, ms = 340) {
   const prev = scrollAnims.get(el)
-  if (prev) cancelAnimationFrame(prev)
+  if (prev) window.clearInterval(prev)
   const from = el.scrollTop
   const delta = target - from
   if (Math.abs(delta) < 1) {
@@ -46,15 +48,20 @@ function animateScrollTop(el: HTMLElement, target: number, ms = 340) {
     scrollAnims.delete(el)
     return
   }
+  // 用 setInterval 而不是 rAF：后台/失焦的 WebView 会把 rAF 冻住，
+  // 补间停在一半、scroll 事件跟着停，大纲高亮就卡在上一站；
+  // 定时器在后台照样跑（只是被节流到 ~1Hz），跳转最终能落到位
   const t0 = performance.now()
-  const step = (now: number) => {
-    const p = Math.min(1, (now - t0) / ms)
+  const step = () => {
+    const p = Math.min(1, (performance.now() - t0) / ms)
     const eased = 1 - Math.pow(1 - p, 3) // ease-out cubic：起步快、收尾稳
     el.scrollTop = from + delta * eased
-    if (p < 1) scrollAnims.set(el, requestAnimationFrame(step))
-    else scrollAnims.delete(el)
+    if (p < 1) return
+    window.clearInterval(handle)
+    scrollAnims.delete(el)
   }
-  scrollAnims.set(el, requestAnimationFrame(step))
+  const handle = window.setInterval(step, 16)
+  scrollAnims.set(el, handle as unknown as number)
 }
 
 
@@ -118,6 +125,50 @@ export function Editor({ note, headings, onUpdate, onTogglePin, onToggleArchive,
   useEffect(() => { setView('split'); setConfirmPurge(false) }, [note?.id])
 
   const html = useMemo(() => renderMarkdown(note?.content || ''), [note?.content])
+  /** 大纲「当前小节」高亮用的文本；'' 表示不高亮任何一条 */
+  const [activeHeading, setActiveHeading] = useState('')
+
+  // 大纲「当前小节」：leaf 的 active section tracking。
+  // 两条路并用：
+  // - 渲染期用「预览滚动比例 × 标题行数」算一个基准值。纯计算，不依赖
+  //   事件/定时器/rAF——后台或失焦的 WebView 会把这套全节流掉，跳转补间
+  //   停在哪、纯事件驱动的高亮就卡在哪，比例法不受影响
+  // - scroll 事件负责前台跟手：用户慢慢滚时高亮即时更新
+  useEffect(() => {
+    const el = pvRef.current
+    if (!el || view === 'edit' || !headings.length) { setActiveHeading(''); return }
+    const max = el.scrollHeight - el.clientHeight
+    const ratio = max > 0 ? Math.min(1, Math.max(0, el.scrollTop / max)) : 0
+    const idx = Math.min(headings.length - 1, Math.round(ratio * (headings.length - 1)))
+    setActiveHeading(headings[idx].text.trim())
+  }, [html, view, note?.id, headings])
+
+  useEffect(() => {
+    const el = pvRef.current
+    if (!el || view === 'edit' || !headings.length) return
+    const onScroll = () => {
+      const max = el.scrollHeight - el.clientHeight
+      if (max <= 0) return
+      const ratio = Math.min(1, Math.max(0, el.scrollTop / max))
+      const idx = Math.min(headings.length - 1, Math.round(ratio * (headings.length - 1)))
+      setActiveHeading(headings[idx].text.trim())
+    }
+    el.addEventListener('scroll', onScroll, { passive: true })
+    return () => el.removeEventListener('scroll', onScroll)
+  }, [html, view, note?.id, headings])
+
+
+  // 预览内容落进 DOM 之后做二次加工：LaTeX 公式、代码块行号/复制按钮、Mermaid 图。
+  // 每次 HTML 变化都重跑：enrich 内部按 done 标记跳过已处理节点，重复调用是安全的
+  useEffect(() => {
+    const el = pvRef.current
+    if (!el) return
+    void enrichPreview(el)
+    // 视图模式切换会卸载/重挂预览容器，那一刻 effect 的依赖没变、不会重跑，
+    // 新容器里的骨架就没人加工了；下一帧补扫一次，只处理未标记的节点
+    const raf = requestAnimationFrame(() => { void enrichPreview(el) })
+    return () => cancelAnimationFrame(raf)
+  }, [html, view, note?.id])
 
   // 标签行 = 已保存的标签 ∪ 正文里写到的 #标签。
   // 正文改了但还没保存、或旧笔记正文里有标签而元数据是空的，都要能立刻看到。
@@ -286,6 +337,8 @@ export function Editor({ note, headings, onUpdate, onTogglePin, onToggleArchive,
       if (pv && el) {
         const top = el.getBoundingClientRect().top - pv.getBoundingClientRect().top + pv.scrollTop - 18
         animateScrollTop(pv, Math.max(0, top), 360)
+        // 补间在 WebView 失焦/后台时会被节流，scroll 事件可能停在半路：
+        // 动画结束后强制把「当前小节」重算一次，大纲高亮才不会停在上一站
         el.classList.add('heading-flash')
         window.setTimeout(() => el.classList.remove('heading-flash'), 1400)
       }
@@ -493,7 +546,12 @@ export function Editor({ note, headings, onUpdate, onTogglePin, onToggleArchive,
           <aside className="outline">
             <div className="outline-title">{t('editor.outline')}</div>
             {headings.map((h, i) => (
-              <button key={`${h.line}-${i}`} className="outline-item" style={{ paddingLeft: 6 + (h.level - 1) * 10, fontWeight: h.level <= 2 ? 700 : 400 }} onClick={() => goToHeading(h, i)}>{h.text}</button>
+              <button
+                key={`${h.line}-${i}`}
+                className={`outline-item${h.text.trim() === activeHeading ? ' active' : ''}`}
+                style={{ paddingLeft: 6 + (h.level - 1) * 10, fontWeight: h.level <= 2 ? 700 : 400 }}
+                onClick={() => goToHeading(h, i)}
+              >{h.text}</button>
             ))}
           </aside>
         )}

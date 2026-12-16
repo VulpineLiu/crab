@@ -34,7 +34,22 @@ pub fn title_of(content: &str) -> String {
 
 pub fn outline(content: &str) -> Vec<Heading> {
     let re = Regex::new(r"^(#{1,6})\s+(.+)$").unwrap();
+    // 围栏代码块里的 `# 注释` 不是标题：leaf 的 blocks 解析同样区分 fence 内外，
+    // 不跳过的话大纲里会混进一段假标题，点过去还跳错位置
+    let mut in_fence = false;
+    let mut fence_char = ' ';
     content.lines().enumerate().filter_map(|(i, line)| {
+        let trimmed = line.trim_start();
+        if trimmed.starts_with("```") || trimmed.starts_with("~~~") {
+            if !in_fence {
+                in_fence = true;
+                fence_char = trimmed.chars().next().unwrap_or('`');
+            } else if trimmed.starts_with(fence_char) {
+                in_fence = false;
+            }
+            return None;
+        }
+        if in_fence { return None; }
         re.captures(line).map(|c| Heading {
             level: c[1].len(),
             text: c[2].trim().to_string(),
@@ -186,6 +201,17 @@ pub fn normalize_tags(list: &[String]) -> Vec<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// 大纲只认真正的标题：围栏代码块里的 `# 注释` 不能混进来
+    #[test]
+    fn outline_skips_headings_inside_fenced_code() {
+        let md = "# 真标题\n\n正文\n\n```rust\n# fn fake() {}\n# 假标题\n```\n\n## 二级标题\n\n```\n# 又一个假的\n~~~\n# 还是假的\n~~~\n```\n";
+        let hs = outline(md);
+        let texts: Vec<&str> = hs.iter().map(|h| h.text.as_str()).collect();
+        assert_eq!(texts, vec!["真标题", "二级标题"]);
+        assert_eq!(hs[0].level, 1);
+        assert_eq!(hs[1].level, 2);
+    }
 
     #[test]
     fn plain_markdown_imports_without_frontmatter() {
