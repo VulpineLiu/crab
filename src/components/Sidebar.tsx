@@ -11,6 +11,7 @@ interface Props {
   tags: Tag[]
   counts: NoteCounts
   sync: SyncStatus
+  autoSync: boolean
   syncing: boolean
   version: string
   /** 启动自查发现的可用更新；有就在版本号后面挂一个标记 */
@@ -34,7 +35,7 @@ const NAV: Array<{ key: 'notes' | 'pinned' | 'archived' | 'trash'; icon: string;
   { key: 'trash', icon: 'trash', labelKey: 'nav.trash' },
 ]
 
-export function Sidebar({ filter, onFilter, tags, counts, sync, syncing, version, updateAvailable, updateVersion, onOpenUpdate, collapsed, onToggleCollapse, onNew, onSync, onSettings, onCreateTag, onRenameTag, onDeleteTag }: Props) {
+export function Sidebar({ filter, onFilter, tags, counts, sync, autoSync, syncing, version, updateAvailable, updateVersion, onOpenUpdate, collapsed, onToggleCollapse, onNew, onSync, onSettings, onCreateTag, onRenameTag, onDeleteTag }: Props) {
   const { t, locale } = useI18n()
   const [creating, setCreating] = useState(false)
   const [draft, setDraft] = useState('')
@@ -208,7 +209,10 @@ export function Sidebar({ filter, onFilter, tags, counts, sync, syncing, version
         <div className="sync-card">
           {/* 标题行只说「配好了没有」：缺 git 时写「已连接」是假话，
               而 sync.error 那行已经把原因说清楚了（与设置页同一套文案） */}
-          <div><span className={`dot ${sync.error ? 'error' : ''}`} />{sync.configured ? t('nav.sync.configured') : t('nav.sync.unconfigured')}</div>
+          <div className="sync-title-row">
+            <span><span className={`dot ${sync.error ? 'error' : ''}`} />{sync.configured ? t('nav.sync.configured') : t('nav.sync.unconfigured')}</span>
+            <span className={`auto-sync-badge ${autoSync ? 'on' : 'off'}`}>{autoSync ? t('nav.sync.autoOn') : t('nav.sync.autoOff')}</span>
+          </div>
           <div style={{ color: 'var(--ll-ink-muted)' }}>
             {sync.last_sync
               ? t('nav.sync.lastAt', { time: new Date(sync.last_sync).toLocaleString(locale, { hour: '2-digit', minute: '2-digit', month: 'numeric', day: 'numeric' }) })

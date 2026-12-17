@@ -73,6 +73,18 @@
   --ll-tex-kraft: none;
 }
 [data-theme], [data-ll-scope] {
+  [data-slot="button"]::after {
+    content: "";
+    position: absolute;
+    inset: -6px;
+  }
+
+  .icon-btn::after {
+    content: "";
+    position: absolute;
+    inset: -6px;
+  }
+
   --background: var(--ll-desk);
   --foreground: var(--ll-ink);
   --card: var(--ll-paper);

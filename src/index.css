@@ -217,6 +217,18 @@ button, input, textarea { font-family: inherit; }
 }
 .sync-card .dot { display: inline-block; width: 7px; height: 7px; border-radius: 50%; margin-right: 6px; background: var(--ll-green); }
 .sync-card .dot.error { background: var(--ll-red); }
+.sync-title-row {
+  display: flex; align-items: center; justify-content: space-between; gap: 6px;
+  min-width: 0;
+}
+.auto-sync-badge {
+  flex: 0 0 auto;
+  border: 1px solid color-mix(in srgb, var(--ll-pencil-mark) 60%, transparent);
+  border-radius: 999px; padding: 0 5px;
+  color: var(--ll-ink-muted); font-size: 10px; line-height: 1.5;
+}
+.auto-sync-badge.on { color: var(--ll-green); background: color-mix(in srgb, var(--ll-green) 10%, transparent); }
+.auto-sync-badge.off { color: var(--ll-ink-muted); }
 .sync-version {
   display: flex; align-items: center; justify-content: flex-end; gap: 6px;
   margin-top: 7px; padding-top: 6px;
@@ -327,6 +339,7 @@ mark { background: var(--ll-hi); color: var(--ll-ink); border-radius: 2px; }
 }
 .editor-title-input::placeholder { color: var(--ll-pencil-text); }
 .icon-btn {
+  position: relative;
   min-width: 32px; height: 32px; padding: 0 8px; display: inline-flex; align-items: center; gap: 6px;
   border: 1.5px solid var(--ll-pencil-mark); border-radius: 7px 11px 8px 10px;
   background: var(--ll-paper); color: var(--ll-ink); cursor: pointer; font-size: 12px;
@@ -349,8 +362,8 @@ mark { background: var(--ll-hi); color: var(--ll-ink); border-radius: 2px; }
 .tool-group { display: flex; align-items: center; gap: 1px; }
 .tool-group + .tool-group { padding-left: 7px; border-left: 1px dashed var(--ll-pencil-mark); }
 .tool-btn { color: var(--ll-ink-soft); }
-.tool-btn:hover { background: color-mix(in srgb, var(--ll-hi) 45%, transparent); color: var(--ll-ink); }
 .tool-glyph { font-family: var(--font-ui); font-size: 14px; font-weight: 700; line-height: 1; }
+.icon-btn { position: relative; }
 .tag-row { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; padding: 8px 18px; border-bottom: 1px dashed var(--ll-pencil-mark); background: var(--ll-paper); }
 .tag-chip {
   display: inline-flex; align-items: center; gap: 5px; padding: 2px 9px;
@@ -439,7 +452,7 @@ mark { background: var(--ll-hi); color: var(--ll-ink); border-radius: 2px; }
 .md-preview hr { border: 0; border-top: 2px dashed var(--ll-pencil-mark); margin: 2em 0; }
 
 .outline {
-  width: 190px; flex: 0 0 190px; overflow-y: auto; padding: 18px 12px;
+  width: 220px; flex: 0 0 220px; overflow-y: auto; padding: 18px 12px;
   border-left: 1.5px dashed var(--ll-pencil-mark); background: var(--ll-paper);
 }
 .outline-title { font-size: 10px; letter-spacing: .14em; text-transform: uppercase; color: var(--ll-ink-muted); margin-bottom: 10px; }
@@ -448,7 +461,7 @@ mark { background: var(--ll-hi); color: var(--ll-ink); border-radius: 2px; }
 /* 当前小节：滚动追踪命中的大纲条目（leaf 的 active section tracking） */
 .outline-item.active { background: color-mix(in srgb, var(--ll-marker) 16%, transparent); color: var(--ll-ink); box-shadow: inset 2px 0 0 var(--ll-marker); }
 
-/* ---- 代码块：语言角标 + 行号 + 复制按钮（leaf 的代码块交互） ---- */
+/* ---- 代码块：语言角标 + 复制按钮（leaf 的代码块交互） ---- */
 .md-preview .crab-code { position: relative; margin: 1em 0; }
 .md-preview .crab-code pre { margin: 0; }
 /* 语言角标：右上角的小标签，读 hljs 已经写上的 language-* 类 */
@@ -459,12 +472,6 @@ mark { background: var(--ll-hi); color: var(--ll-ink); border-radius: 2px; }
   color: var(--ll-ink-muted); opacity: .75; pointer-events: none;
 }
 .md-preview .crab-code pre code { display: block; white-space: pre; }
-.md-preview .crab-code.has-gutter pre code { display: flex; }
-.md-preview .line-gutter {
-  flex: 0 0 auto; padding-right: 10px; margin-right: 10px;
-  border-right: 1.5px solid color-mix(in srgb, var(--ll-pencil-mark) 60%, transparent);
-  color: var(--ll-ink-muted); text-align: right; user-select: none; white-space: pre;
-}
 .md-preview .code-copy {
   position: absolute; top: 4px; right: 8px;
   border: 1.2px solid var(--ll-pencil-mark); border-radius: 6px 9px 7px 8px;
@@ -484,6 +491,20 @@ mark { background: var(--ll-hi); color: var(--ll-ink); border-radius: 2px; }
 .md-preview .crab-latex-block { margin: 1em 0; overflow-x: auto; text-align: center; }
 .md-preview .katex-display { margin: 0; }
 .md-preview .katex { font-size: 1.06em; }
+.md-preview .markdown-toc {
+  margin: 1em 0; padding: 12px 14px;
+  border: 1.5px dashed var(--ll-pencil-mark);
+  border-radius: 8px 14px 9px 13px;
+  background: color-mix(in srgb, var(--ll-paper-shade) 70%, transparent);
+}
+.md-preview .markdown-toc-title { font-size: 11px; letter-spacing: .12em; color: var(--ll-ink-muted); margin-bottom: 8px; }
+.md-preview .markdown-toc ol { margin: 0; padding-left: 18px; }
+.md-preview .markdown-toc li { margin: 3px 0; }
+.md-preview .markdown-toc .toc-level-2 { margin-left: 10px; }
+.md-preview .markdown-toc .toc-level-3 { margin-left: 20px; }
+.md-preview .markdown-toc .toc-level-4 { margin-left: 30px; }
+.md-preview .markdown-toc .toc-level-5 { margin-left: 40px; }
+.md-preview .markdown-toc .toc-level-6 { margin-left: 50px; }
 
 /* 墨夜主题：hljs 的 github 配色按白底纸调的，深色纸面上直接套会糊成一片，
    这里把最常用的几类 token 换成暗色可读的（与 katex/mermaid 的暗色一致） */

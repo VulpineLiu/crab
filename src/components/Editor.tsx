@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { useDeferredValue, useEffect, useMemo, useRef, useState } from 'react'
 import { Button } from '@/components/ui/button'
 import { Icon } from '@/components/ui/icon'
 import { Input } from '@/components/ui/input'
@@ -89,6 +89,9 @@ type Tool = {
   glyph?: string
 }
 
+const latexSnippet = '$$\nE = mc^2\n$$\n'
+const mermaidSnippet = '```mermaid\nflowchart LR\n  A[开始] --> B[结束]\n```\n'
+
 const toolGroups: Tool[][] = [
   [
     { key: 'heading', glyph: 'H', tip: 'editor.tool.heading', before: '# ' },
@@ -102,10 +105,20 @@ const toolGroups: Tool[][] = [
     { key: 'code', icon: 'code', tip: 'editor.tool.code', before: '```\n', after: '\n```' },
   ],
   [
+    { key: 'latex', icon: 'calculator', tip: 'editor.tool.latex', before: latexSnippet },
+    { key: 'mermaid', icon: 'git-branch', tip: 'editor.tool.mermaid', before: mermaidSnippet },
     { key: 'table', icon: 'table', tip: 'editor.tool.table', before: '| 列 1 | 列 2 |\n| --- | --- |\n| 内容 | 内容 |\n' },
     { key: 'link', icon: 'link', tip: 'editor.tool.link', before: '[', after: '](https://)' },
   ],
 ]
+
+const toolShortcuts: Record<string, string> = {
+  bold: '⌘⌥B',
+  italic: '⌘⌥I',
+  code: '⌘⌥C',
+  latex: '⌘⌥L',
+  mermaid: '⌘⌥M',
+}
 
 export function Editor({ note, headings, onUpdate, onTogglePin, onToggleArchive, onDelete, onRestore, onPurge, onExport, onAddTag, onRemoveTag, onNotify }: Props) {
   const { t, locale } = useI18n()
@@ -124,7 +137,8 @@ export function Editor({ note, headings, onUpdate, onTogglePin, onToggleArchive,
 
   useEffect(() => { setView('split'); setConfirmPurge(false) }, [note?.id])
 
-  const html = useMemo(() => renderMarkdown(note?.content || ''), [note?.content])
+  const deferredContent = useDeferredValue(note?.content || '')
+  const html = useMemo(() => renderMarkdown(deferredContent), [deferredContent])
   /** 大纲「当前小节」高亮用的文本；'' 表示不高亮任何一条 */
   const [activeHeading, setActiveHeading] = useState('')
 
@@ -243,6 +257,21 @@ export function Editor({ note, headings, onUpdate, onTogglePin, onToggleArchive,
       ta.focus()
       ta.setSelectionRange(start + before.length, start + before.length + selected.length)
     })
+  }
+
+  const applyToolByKey = (key: string) => {
+    const tool = toolGroups.flat().find((item) => item.key === key)
+    if (tool) applyTool(tool.before, tool.after)
+  }
+
+  const handleEditorKeyDown = (e: React.KeyboardEvent<HTMLTextAreaElement>) => {
+    if (isImeKeyEvent(e) || !(e.metaKey || e.ctrlKey) || !e.altKey) return
+    const key = e.key.toLowerCase()
+    const shortcuts: Record<string, string> = { b: 'bold', i: 'italic', c: 'code', l: 'latex', m: 'mermaid' }
+    const toolKey = shortcuts[key]
+    if (!toolKey) return
+    e.preventDefault()
+    applyToolByKey(toolKey)
   }
 
   const insertSnippet = (snippet: string) => {
@@ -446,7 +475,7 @@ export function Editor({ note, headings, onUpdate, onTogglePin, onToggleArchive,
                   variant="ghost"
                   className="tool-btn"
                   onClick={() => applyTool(tool.before, tool.after)}
-                  title={t(tool.tip)}
+                  title={toolShortcuts[tool.key] ? `${t(tool.tip)} ${toolShortcuts[tool.key]}` : t(tool.tip)}
                   aria-label={t(tool.tip)}
                 >
                   {tool.icon ? <Icon name={tool.icon} size={15} /> : <span className="tool-glyph">{tool.glyph}</span>}
@@ -517,6 +546,7 @@ export function Editor({ note, headings, onUpdate, onTogglePin, onToggleArchive,
             className="md-textarea"
             value={note.content}
             onChange={(e) => onUpdate({ content: e.target.value })}
+            onKeyDown={handleEditorKeyDown}
             onScroll={() => syncScroll('edit')}
             onPaste={handlePaste}
             onDrop={handleDrop}

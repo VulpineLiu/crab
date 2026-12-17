@@ -1,7 +1,7 @@
 /**
  * 预览挂载后的二次加工。
  *
- * 参照 leaf 的 viewer（RivoLink/leaf）：代码块带行号与「复制」、
+ * 参照 leaf 的 viewer（RivoLink/leaf）：代码块带「复制」、
  * LaTeX 代码块渲染成公式、Mermaid 代码块渲染成图、大纲有「当前小节」追踪。
  * 这些都需要真实 DOM 与当前主题色，做不进纯函数的 renderMarkdown，
  * 所以统一放在这里，由 Editor 在 HTML 落进 DOM 之后调用。
@@ -91,7 +91,7 @@ function renderLatex(root: HTMLElement) {
   }
 }
 
-/* ---------------- 代码块：行号 + 复制 ---------------- */
+/* ---------------- 代码块：复制 ---------------- */
 
 function addCopyButton(block: HTMLElement) {
   if (block.querySelector(':scope > .code-copy')) return
@@ -119,24 +119,9 @@ function addCopyButton(block: HTMLElement) {
   block.appendChild(btn)
 }
 
-function addLineNumbers(block: HTMLElement) {
-  const pre = block.querySelector(':scope > pre > code') as HTMLElement | null
-  if (!pre || pre.querySelector(':scope > .line-gutter')) return
-  const lines = (pre.textContent || '').split('\n')
-  while (lines.length > 1 && lines[lines.length - 1] === '') lines.pop()
-  // 长行折行后行号会错位，交给 CSS 的「不折行 + 横向滚动」保证 1 行 = 1 行号
-  const gutter = document.createElement('span')
-  gutter.className = 'line-gutter'
-  gutter.setAttribute('aria-hidden', 'true')
-  gutter.textContent = lines.map((_, i) => String(i + 1)).join('\n')
-  pre.prepend(gutter)
-  block.classList.add('has-gutter')
-}
-
 function addCodeChrome(root: HTMLElement) {
   for (const block of Array.from(root.querySelectorAll<HTMLElement>('.crab-code:not([data-code-done])'))) {
     block.dataset.codeDone = '1'
-    addLineNumbers(block)
     addCopyButton(block)
   }
 }
@@ -145,5 +130,23 @@ function addCodeChrome(root: HTMLElement) {
 export function enrichPreview(root: HTMLElement): Promise<void> {
   renderLatex(root)
   addCodeChrome(root)
+  bindAnchorLinks(root)
   return renderMermaidBlocks(root)
+}
+
+/** 预览内锚点点击：在滚动容器里定位，不让 Tauri WebView 换页 */
+function bindAnchorLinks(root: HTMLElement) {
+  root.querySelectorAll<HTMLAnchorElement>('a[href^="#"]').forEach((link) => {
+    if (link.dataset.crabAnchor === 'true') return
+    link.dataset.crabAnchor = 'true'
+    link.addEventListener('click', (event) => {
+      const hash = decodeURIComponent(link.hash.slice(1))
+      const target = hash ? root.querySelector<HTMLElement>(`[id="${CSS.escape(hash)}"]`) : null
+      if (!target) return
+      event.preventDefault()
+      target.scrollIntoView({ behavior: 'smooth', block: 'start' })
+      target.classList.add('heading-flash')
+      window.setTimeout(() => target.classList.remove('heading-flash'), 1400)
+    })
+  })
 }

@@ -329,6 +329,7 @@ function Workspace({ onLanguageChange }: { onLanguageChange: (lang: Lang) => voi
           tags={tags}
           counts={counts}
           sync={sync}
+          autoSync={settings.auto_sync}
           syncing={syncing}
           version={version}
           updateAvailable={!!update?.has_update}
