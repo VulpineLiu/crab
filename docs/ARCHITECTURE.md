@@ -1,63 +1,67 @@
-# Crab 技术架构
+# 技术架构
+
+**中文** | [English](ARCHITECTURE.en.md)
 
 ## 总览
 
+Crab 是基于 Tauri v2 的桌面应用（Windows / macOS）：
+
+- 前端：React 19 + TypeScript + Vite + Looseleaf（Tailwind v4）。
+- 后端：Rust，负责 SQLite 存储、Git 同步、Markdown 解析、应用内升级与 IPC。
+- 数据：本地 SQLite 为权威数据，同步时导出为带 frontmatter 的 Markdown 存入用户 Git 仓库。
+
 ```
-┌─────────────────────────────────────────────────────┐
-│  Tauri v2 窗口 (Windows / macOS)                    │
-│                                                     │
-│  React 19 + TypeScript + Vite                       │
-│  Looseleaf 手绘纸感组件（源码引入，Tailwind v4）      │
-│  ┌──────────┬────────────┬────────────────────────┐ │
-│  │ 侧栏标签  │  笔记列表   │  编辑器 / 预览 / 大纲    │ │
-│  └──────────┴────────────┴────────────────────────┘ │
-│                    │ Tauri IPC (invoke)             │
-├────────────────────┼────────────────────────────────┤
-│  Rust Core         ▼                                │
-│  ┌──────────────────────────────────────────────┐   │
-│  │ commands.rs    IPC 命令层                     │   │
-│  │ db.rs          SQLite (rusqlite, bundled)     │   │
-│  │ models.rs      Note / Tag / SyncConfig        │   │
-│  │ markdown.rs    标签提取 / 字数 / 大纲          │   │
-│  │ sync.rs        git2 同步引擎                   │   │
-│  │ gitsetup.rs    git 探测与自动安装             │   │
-│  │ updater.rs     应用内升级（清单 + 安装包）      │   │
-│  │ chrome.rs      窗口标题栏配色                 │   │
-│  └──────────────────────────────────────────────┘   │
-└─────────────────────┬───────────────────────────────┘
-                      │ git fetch / pull / commit / push
-              ┌───────▼────────┐
-              │ 用户指定的 Git  │
-              │ 仓库（中转）     │
-              └────────────────┘
+┌──────────────────────────────────────────────────────┐
+│ Tauri v2 窗口 (Windows / macOS)                      │
+│ React 19 + TypeScript + Vite + Looseleaf             │
+│ 侧栏  │  笔记列表  │  编辑器 / 预览 / 大纲            │
+│                   │ Tauri IPC                       │
+├───────────────────▼──────────────────────────────────┤
+│ Rust Core                                            │
+│ commands.rs  db.rs  models.rs  markdown.rs           │
+│ sync.rs  gitsetup.rs  updater.rs  chrome.rs          │
+└───────────────────┬──────────────────────────────────┘
+                    │ git fetch / commit / push
+            ┌───────▼────────┐
+            │ 用户指定的 Git  │
+            │ 仓库            │
+            └────────────────┘
 ```
+
+## 模块
+
+- `commands.rs` — IPC 命令层（含导入导出）
+- `db.rs` — SQLite 存储
+- `models.rs` — 数据模型
+- `markdown.rs` — 标签提取、字数、大纲
+- `sync.rs` — Git 同步引擎
+- `gitsetup.rs` — Git 探测与安装
+- `updater.rs` — 应用内升级
+- `chrome.rs` — 窗口标题栏配色
+- `src/` — React 前端组件、样式与 Tauri 调用封装
 
 ## 本地数据
 
 应用数据目录（Tauri `app_data_dir`）：
 
-```
-crab/
-├── crab.db              # SQLite 主库
-├── sync/                # Git 工作区（clone 或 init）
-│   ├── 2026-...-uuid.md # 笔记文件（YAML frontmatter）
-│   ├── assets/<note-id> # 附件
-│   └── .git/
-└── settings.json        # 本地设置（主题、密度、同步配置）
-```
+| 路径 | 内容 |
+| --- | --- |
+| `crab.db` | SQLite 主库 |
+| `sync/` | Git 工作区（Markdown 笔记、`assets/` 图片） |
+| `settings.json` | 本地设置 |
+| `updates/` | 升级缓存 |
 
-### SQLite 表
+### 主要数据表
 
-- `notes(id, title, content, tags, pinned, archived, trashed, created_at, updated_at, device_id, deleted, sync_rev)`
-- `tags(name, icon, pinned, color)`（`list_tags` 另返回按 `notes.tags` 现算的 `count`，
-  不是表里的列：口径与标签筛选同一条 SQL，避免计数和点进去看到的条数不一致）
-- `attachments(id, note_id, filename, path, mime, created_at)`
-- `sync_state(key, value)` — 同步配置与状态
-- `conflicts(id, note_id, local_content, remote_content, created_at)`
+- `notes` — 笔记
+- `tags` — 标签
+- `attachments` — 附件
+- `sync_state` — 同步配置与状态
+- `conflicts` — 冲突记录
 
-## Git 同步协议
+## 笔记文件格式
 
-笔记文件格式（YAML frontmatter + Markdown 正文）：
+YAML frontmatter + Markdown 正文：
 
 ```markdown
 ---
@@ -73,48 +77,15 @@ crab_device: MAC-01
 正文...
 ```
 
-同步算法（每次 `sync_now`）：
+## 同步流程
 
-1. 分支名对齐远端：`ls-remote` 列出远端分支，忽略大小写找到真实名字（远端是 `crab`
-   而设置里写成 `Crab` 时按远端为准并写回设置）。Git 的 ref 区分大小写，而
-   macOS / Windows 的文件系统不区分，`refs/remotes/origin/crab` 与 `.../Crab` 会撞进
-   同一个文件，因此拉取一律显式指定分支并读 `FETCH_HEAD`，不依赖 remote-tracking ref。
-2. 确保工作区存在：远程 URL → clone；本地路径 → 打开/初始化。
-   随后抢一把同步目录锁（`<data_dir>/sync.lock`，放在仓库外，否则会被提交进仓库）。
-3. `fetch origin refs/heads/<branch>`，远端领先时 `reset --mixed` + `checkout -- .`
-   （不用 `--hard`，为了保住工作区里未跟踪的冲突副本）。
-4. 遍历工作区 `*.md`，解析 frontmatter，得到远程笔记集合。
-5. 对每条笔记比较 `updated_at`：
-   - 仅一侧存在 → 以存在侧为准。
-   - 两侧相同版本 → 跳过。
-   - 远程更新且本地未改（本地 `updated_at <= last_sync`）→ 覆盖本地。
-   - 本地更新 → 写文件。
-   - 双方都更新（且来自不同设备、内容确实不同）→ 远端版本胜出，同时把本机那一版
-     存成一条 `<原标题>（本地副本）` 笔记，并在 `conflicts` 表留一份记录。
-     界面里没有冲突视图，只写表的话用户看不见，所以必须落成一条能打开的笔记。
-6. 本地软删除/彻底删除 → 写入 tombstone（`crab_deleted: true`）。
-7. `add -A` → `commit("crab sync <iso>")` → `push`。
-   push 被拒（对端刚推过一次）时：`fetch` + `merge --no-edit -X ours FETCH_HEAD` 再接着推，
-   最多三轮。多端各自提交是常态，不把它当成错误抛给用户。
-8. 更新 `last_sync`、`pending_changes`、`sync_error`。
+1. 对齐远端分支名。
+2. 准备同步工作区并加锁。
+3. 拉取远端并解析笔记。
+4. 按 `crab_updated` 合并：仅一侧存在取存在侧；远端较新覆盖本地；本地较新写回；双方同时修改时远端生效，本机另存为「原标题（本地副本）」。
+5. 写入删除标记（tombstone）。
+6. 提交并推送；推送冲突时合并重试。
 
-冲突不丢数据：远端版本胜出，被覆盖的本机那一版以「（本地副本）」笔记的形式留在列表里，
-两份内容都能打开、都能继续编辑，删掉多余的那份即可。
+## 应用内升级
 
-## IPC 命令一览
-
-`list_notes` / `get_note` / `create_note` / `update_note` / `delete_note` / `restore_note` /
-`purge_note` / `toggle_pin` / `toggle_archive` / `list_tags` / `update_tag` / `delete_tag` /
-`search_notes` / `get_outline` / `export_note` / `export_category` / `import_markdown` /
-`git_status` / `install_git` / `get_settings` / `update_settings` /
-`sync_status` / `configure_sync` / `sync_now` / `open_attachment`
-
-## 前端模块
-
-- `src/App.tsx` — 三栏布局与全局状态
-- `src/lib/api.ts` — Tauri invoke 类型化封装
-- `src/components/Sidebar.tsx` — 导航、标签、同步状态
-- `src/components/NoteList.tsx` — 列表与搜索
-- `src/components/Editor.tsx` — Markdown 编辑、工具栏、预览、大纲
-- `src/components/SettingsDialog.tsx` — Git 同步设置、主题、密度
-- `src/styles/` — Looseleaf 官方主题变量 + 自定义纸感样式
+从官方发布渠道获取 `latest.json` 与当前平台安装包，校验 `sha256` 后静默安装并重启。

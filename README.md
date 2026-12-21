@@ -1,5 +1,7 @@
 # Crab
 
+**中文** | [English](README.en.md)
+
 一款手绘纸感的 Markdown 笔记软件。底层 Rust，前端 React + Looseleaf 样式库，用你自己的 Git 仓库做多端同步。
 
 ## 特性
@@ -22,10 +24,10 @@ macOS 首次打开如被 Gatekeeper 拦截，请右键应用 →「打开」。�
 
 ## 文档
 
-- [使用帮助](docs/USAGE.md)
-- [功能规格](docs/FEATURES.md)
-- [技术架构](docs/ARCHITECTURE.md)
-- [版本说明](CHANGELOG.md)
+- 使用帮助：[中文](docs/USAGE.md) · [English](docs/USAGE.en.md)
+- 功能说明：[中文](docs/FEATURES.md) · [English](docs/FEATURES.en.md)
+- 技术架构：[中文](docs/ARCHITECTURE.md) · [English](docs/ARCHITECTURE.en.md)
+- 版本说明：[中文](CHANGELOG.md) · [English](CHANGELOG.en.md)
 
 ## 从源码构建
 
@@ -46,7 +48,7 @@ npm run tauri build    # 生成当前平台安装包
 ```
 src/            React 前端（组件、样式、Tauri 命令封装）
 src-tauri/      Rust 核心（SQLite 存储、Git 同步、Markdown 解析、IPC 命令）
-docs/           使用帮助、功能规格与技术架构
+docs/           使用帮助、功能说明与技术架构
 scripts/        构建与发布脚本
 ```
 
