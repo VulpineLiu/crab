@@ -612,3 +612,9 @@ mark { background: var(--ll-hi); color: var(--ll-ink); border-radius: 2px; }
 .spin { animation: crab-spin 900ms linear infinite; }
 .icon-btn:disabled { opacity: .5; cursor: not-allowed; }
 .icon-btn:disabled:hover { background: transparent; }
+
+/* 所有普通按钮共用同一个 hover 底色；边框、尺寸和语义色仍由各自样式控制 */
+button:hover:not(:disabled):not([aria-disabled="true"]) {
+  background-color: var(--ll-hi);
+  color: var(--ll-ink);
+}
