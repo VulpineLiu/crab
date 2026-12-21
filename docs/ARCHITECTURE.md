@@ -20,8 +20,9 @@
 │  │ models.rs      Note / Tag / SyncConfig        │   │
 │  │ markdown.rs    标签提取 / 字数 / 大纲          │   │
 │  │ sync.rs        git2 同步引擎                   │   │
-│  │ export.rs      MD / TXT / HTML / zip          │   │
 │  │ gitsetup.rs    git 探测与自动安装             │   │
+│  │ updater.rs     应用内升级（清单 + 安装包）      │   │
+│  │ chrome.rs      窗口标题栏配色                 │   │
 │  └──────────────────────────────────────────────┘   │
 └─────────────────────┬───────────────────────────────┘
                       │ git fetch / pull / commit / push
@@ -30,13 +31,6 @@
               │ 仓库（中转）     │
               └────────────────┘
 ```
-
-## 为什么选 Tauri
-
-- 后端必须是 Rust ✅
-- 前端可直接用 Looseleaf（React + Tailwind v4 + Radix）✅
-- 打包体积远小于 Electron，Windows / macOS 原生 WebView
-- 后续移动端可复用 Rust core（Tauri v2 支持 iOS / Android）
 
 ## 本地数据
 
@@ -118,11 +112,9 @@ crab_device: MAC-01
 ## 前端模块
 
 - `src/App.tsx` — 三栏布局与全局状态
-- `src/lib/api.ts` — Tauri invoke 类型化封装（含浏览器预览 mock）
+- `src/lib/api.ts` — Tauri invoke 类型化封装
 - `src/components/Sidebar.tsx` — 导航、标签、同步状态
 - `src/components/NoteList.tsx` — 列表与搜索
 - `src/components/Editor.tsx` — Markdown 编辑、工具栏、预览、大纲
 - `src/components/SettingsDialog.tsx` — Git 同步设置、主题、密度
 - `src/styles/` — Looseleaf 官方主题变量 + 自定义纸感样式
-
-浏览器预览模式下 `api.ts` 自动切到 localStorage mock，便于无 Rust 环境验收 UI。
