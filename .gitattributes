@@ -1,0 +1,4 @@
+* linguist-detectable=false
+*.rs linguist-language=Rust linguist-detectable=true
+*.ts linguist-language=TypeScript linguist-detectable=true
+*.tsx linguist-language=TypeScript linguist-detectable=true

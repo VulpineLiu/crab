@@ -9,6 +9,7 @@ tsconfig.tsbuildinfo
 .workbuddy/
 .release-work/
 dist-release/
+promo/
 
 .toolcache/
 .toolcache2/
